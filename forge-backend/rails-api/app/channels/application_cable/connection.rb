@@ -3,11 +3,13 @@ module ApplicationCable
     identified_by :client_token
 
     def connect
-      expected = ENV["FORGE_API_TOKEN"].to_s
       provided = request.params["token"].to_s
-      if expected.present? && !ActiveSupport::SecurityUtils.secure_compare(provided, expected)
-        reject_unauthorized_connection
-      end
+      ok = ApiTokenAuth.valid?(
+        provided: provided,
+        current_token: ENV["FORGE_API_TOKEN"],
+        previous_token: ENV["FORGE_API_TOKEN_PREVIOUS"]
+      )
+      reject_unauthorized_connection unless ok
       self.client_token = provided
     end
   end

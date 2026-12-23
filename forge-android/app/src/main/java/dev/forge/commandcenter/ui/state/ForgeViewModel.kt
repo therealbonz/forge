@@ -46,10 +46,18 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+interface RunNotificationSink {
+    fun onSnapshotSynced(approvals: List<dev.forge.commandcenter.data.ApprovalGate>, messages: List<ChatMessage>) {}
+    fun onApprovalGate(gate: dev.forge.commandcenter.data.ApprovalGate) {}
+    fun onRunCompleted(message: ChatMessage) {}
+    fun onRunFailed(runId: String, error: String) {}
+}
+
 class ForgeViewModel(
     private val demoClient: ForgeBackendClient = DemoForgeBackendClient(),
     private val remoteClient: ForgeBackendClient = RemoteForgeBackendClient(),
-    private val settingsStore: ConnectionSettingsStore = NoOpConnectionSettingsStore()
+    private val settingsStore: ConnectionSettingsStore = NoOpConnectionSettingsStore(),
+    private val notificationSink: RunNotificationSink = object : RunNotificationSink {}
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ForgeUiState())
@@ -155,6 +163,7 @@ class ForgeViewModel(
                 remoteClient.connect(url, token, workspaceId)
                 val bootstrap = remoteClient.fetchState()
                 if (bootstrap != null) {
+                    notificationSink.onSnapshotSynced(bootstrap.approvals, bootstrap.messages)
                     _uiState.update { state ->
                         val baseDiffs = bootstrap.diffs.ifEmpty { state.diffFiles }
                         val mergedDiffs = baseDiffs.map { file ->
@@ -214,6 +223,10 @@ class ForgeViewModel(
                 _uiState.update { it.copy(pipeline = event.pipeline.ifEmpty { it.pipeline }) }
             }
             is BackendEvent.MessageUpserted -> {
+                event.approvalGate?.let(notificationSink::onApprovalGate)
+                if (event.completed && event.approvalGate == null) {
+                    notificationSink.onRunCompleted(event.message)
+                }
                 _uiState.update { state ->
                     val hasExisting = state.messages.any { it.id == event.message.id }
                     val nextMessages = if (hasExisting) {
@@ -282,6 +295,7 @@ class ForgeViewModel(
                 }
             }
             is BackendEvent.RunFailed -> {
+                notificationSink.onRunFailed(event.runId, event.error)
                 _uiState.update {
                     it.copy(
                         isOrchestrating = false,
@@ -1002,13 +1016,53 @@ class ForgeViewModel(
     companion object {
         fun factory(context: Context): ViewModelProvider.Factory {
             val appContext = context.applicationContext
+            val sink = object : RunNotificationSink {
+                override fun onSnapshotSynced(
+                    approvals: List<dev.forge.commandcenter.data.ApprovalGate>,
+                    messages: List<ChatMessage>
+                ) {
+                    dev.forge.commandcenter.notifications.ForgeNotificationHelper.processPollSnapshot(
+                        appContext,
+                        approvals,
+                        messages
+                    )
+                }
+
+                override fun onApprovalGate(gate: dev.forge.commandcenter.data.ApprovalGate) {
+                    dev.forge.commandcenter.notifications.ForgeNotificationHelper.notifyApprovalGate(
+                        context = appContext,
+                        gateId = gate.id,
+                        title = gate.title,
+                        summary = gate.summary,
+                        highRisk = gate.risk == RiskLevel.HIGH
+                    )
+                }
+
+                override fun onRunCompleted(message: ChatMessage) {
+                    dev.forge.commandcenter.notifications.ForgeNotificationHelper.notifyRunCompleted(
+                        context = appContext,
+                        id = message.id,
+                        title = "${message.senderLabel}: ${message.badge ?: "Run completed"}",
+                        body = message.text
+                    )
+                }
+
+                override fun onRunFailed(runId: String, error: String) {
+                    dev.forge.commandcenter.notifications.ForgeNotificationHelper.notifyRunFailed(
+                        context = appContext,
+                        runId = runId,
+                        error = error
+                    )
+                }
+            }
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     return ForgeViewModel(
                         demoClient = DemoForgeBackendClient(),
                         remoteClient = RemoteForgeBackendClient(),
-                        settingsStore = DataStoreConnectionSettingsStore(appContext)
+                        settingsStore = DataStoreConnectionSettingsStore(appContext),
+                        notificationSink = sink
                     ) as T
                 }
             }

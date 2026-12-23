@@ -89,4 +89,13 @@ class ServicesTest < Minitest::Test
       client.git_push(workspace_id: "run-1", branch_name: "forge/run-1", commit_message: "msg", github_token: "")
     end
   end
+
+  def test_api_token_auth_supports_graceful_rotation
+    require_relative "../app/services/api_token_auth"
+    assert ApiTokenAuth.valid?(provided: "new-tok", current_token: "new-tok", previous_token: "old-tok")
+    assert ApiTokenAuth.valid?(provided: "old-tok", current_token: "new-tok", previous_token: "old-tok")
+    refute ApiTokenAuth.valid?(provided: "wrong", current_token: "new-tok", previous_token: "old-tok")
+    refute ApiTokenAuth.valid?(provided: "old-tok", current_token: "new-tok", previous_token: "")
+    refute ApiTokenAuth.valid?(provided: "", current_token: "new-tok", previous_token: "old-tok")
+  end
 end

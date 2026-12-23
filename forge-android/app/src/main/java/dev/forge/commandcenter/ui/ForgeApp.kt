@@ -198,6 +198,10 @@ fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
     if (state.voiceSheetVisible) {
         VoiceCommandSheet(
             onTranscriptReady = viewModel::applyVoiceTranscript,
+            onSendTranscript = { transcript ->
+                viewModel.setVoiceSheetVisible(false)
+                viewModel.sendCommand(transcript, via = "Voice")
+            },
             onUseSample = viewModel::useNextSampleVoicePrompt,
             onDismiss = { viewModel.setVoiceSheetVisible(false) }
         )
