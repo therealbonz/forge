@@ -49,6 +49,10 @@ class SandboxClient
     )
   end
 
+  def cleanup_workspace(workspace_id:)
+    post_json("/workspace/cleanup", { workspace_id: workspace_id }, read_timeout: 15)
+  end
+
   private
 
   def post_json(path, payload, read_timeout: 20)

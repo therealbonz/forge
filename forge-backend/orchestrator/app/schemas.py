@@ -14,6 +14,7 @@ class RunRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     via: str = "Typed"
     runner: RunnerType = "vps"
+    model_override: str | None = None
     repo_full_name: str | None = None
     base_branch: str | None = None
     github_token: str | None = None

@@ -57,6 +57,11 @@ module Api
 
             msg_id = "pr-#{SecureRandom.hex(5)}"
             ts = Time.current.strftime("%H:%M")
+            link_action = {
+              label: "Open PR ##{pr_number} on GitHub",
+              targetTab: "REVIEW",
+              externalUrl: pr_url
+            }
             ChatMessage.create!(
               id: msg_id,
               workspace_id: gate.workspace_id,
@@ -70,8 +75,11 @@ module Api
                 { label: "Pushed branch #{branch_name}", status: "done" },
                 { label: "Opened PR ##{pr_number} -> #{base_branch}", status: "done" }
               ],
+              link_action: link_action,
               approval_id: gate.id
             )
+
+            safe_cleanup_workspace(run_id)
 
             broadcast_event(
               event: "approval_resolved",
@@ -95,6 +103,9 @@ module Api
                 { label: "Pushed branch #{branch_name}", status: "done" },
                 { label: "Opened PR ##{pr_number} -> #{base_branch}", status: "done" }
               ],
+              link_label: link_action[:label],
+              link_tab: link_action[:targetTab],
+              external_url: pr_url,
               approval_id: gate.id
             )
 
@@ -118,6 +129,10 @@ module Api
 
         gate.update!(status: approve ? "approved" : "rejected")
 
+        if !approve && gate.meta.is_a?(Hash) && gate.meta["run_id"].present?
+          safe_cleanup_workspace(gate.meta["run_id"])
+        end
+
         if approve && gate.id == "apr-1"
           AgentProfile.where(id: "security").update_all(status: "idle")
         end
@@ -130,6 +145,16 @@ module Api
         )
 
         render json: { id: gate.id, status: gate.status.upcase, title: gate.title }
+      end
+
+      private
+
+      def safe_cleanup_workspace(run_id)
+        return unless run_id.to_s.start_with?("run-")
+
+        SandboxClient.new.cleanup_workspace(workspace_id: run_id)
+      rescue StandardError => e
+        Rails.logger.warn("[sandbox cleanup] skipped for #{run_id}: #{e.message}") if defined?(Rails)
       end
     end
   end

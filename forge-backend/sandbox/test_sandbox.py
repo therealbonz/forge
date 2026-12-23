@@ -64,6 +64,19 @@ class TestSandbox(unittest.TestCase):
         with self.assertRaises(ValueError):
             server.run_shell_command("run-3", "ls", subdir="../etc")
 
+    def test_cleanup_workspace(self):
+        ws = server.safe_workspace_dir("run-cleanup-1")
+        (ws / "repo").mkdir(parents=True, exist_ok=True)
+        (ws / "repo" / "a.txt").write_text("hi", encoding="utf-8")
+        res = server.cleanup_workspace("run-cleanup-1")
+        self.assertTrue(res["deleted"])
+        self.assertFalse(ws.exists())
+        res_again = server.cleanup_workspace("run-cleanup-1")
+        self.assertFalse(res_again["deleted"])
+        for bad in ("", "default", "../etc", "a/b"):
+            with self.assertRaises(ValueError):
+                server.cleanup_workspace(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

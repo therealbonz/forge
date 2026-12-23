@@ -28,6 +28,7 @@ class OrchestratorClient
       prompt: run.prompt,
       via: run.via,
       runner: run.runner,
+      model_override: run.model_override.presence,
       repo_full_name: run.repo_full_name,
       base_branch: run.base_branch,
       github_token: ENV["GITHUB_TOKEN"].presence,

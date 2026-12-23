@@ -19,6 +19,10 @@
     ws: null,
     seenGates: new Set(),
     modalCallback: null,
+    chatMode: "agent",
+    localChat: [],
+    availableModels: [],
+    selectedModel: "",
   };
 
   const QUICK_VPS = ["ls -la", "pwd", "whoami", "git status", "df -h", "free -m", "uname -a", "ps aux | head -n 15", "uptime", "date", "env | sort"];
@@ -98,6 +102,7 @@
     renderPipeline();
     renderChat();
     renderRepoDropdown();
+    renderModelDropdown();
     renderDiffs();
     renderApprovals();
     renderGitHubRepos();
@@ -105,6 +110,30 @@
     renderPolicies();
     renderShellQuick();
     renderTerminal();
+  }
+
+  async function openExternal(url) {
+    if (!url) return;
+    try {
+      await api("/desktop/open-url", { method: "POST", body: JSON.stringify({ url }) });
+    } catch {
+      window.open(url, "_blank");
+    }
+  }
+
+  function renderModelDropdown() {
+    const sel = $("model-select");
+    const prev = state.selectedModel || sel.value;
+    sel.innerHTML = `<option value="">Default model</option>`;
+    (state.availableModels || []).forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m;
+      opt.textContent = m;
+      sel.appendChild(opt);
+    });
+    if (prev && state.availableModels.includes(prev)) {
+      sel.value = prev;
+    }
   }
 
   function renderPipeline() {
@@ -121,14 +150,17 @@
   function renderChat() {
     const feed = $("chat-feed");
     feed.innerHTML = "";
-    if (!state.messages.length) {
+    const activeMsgs = state.chatMode === "local" ? state.localChat : state.messages;
+    if (!activeMsgs.length) {
       const empty = document.createElement("div");
       empty.className = "muted";
-      empty.textContent = "Connect to your Forge server in Infra, then send a task command below.";
+      empty.textContent = state.chatMode === "local"
+        ? "Direct PC Ollama chat (127.0.0.1:11434) — works even when the VPS is offline. Pick a model and send a message."
+        : "Connect to your Forge server in Infra, then send a task command below.";
       feed.appendChild(empty);
       return;
     }
-    state.messages.forEach((m) => {
+    activeMsgs.forEach((m) => {
       const card = document.createElement("div");
       card.className = `msg ${m.isUser ? "user" : "agent"}`;
       const head = document.createElement("div");
@@ -142,6 +174,7 @@
       }
       card.appendChild(head);
       const body = document.createElement("div");
+      body.style.whiteSpace = "pre-wrap";
       body.textContent = m.text || "";
       card.appendChild(body);
       if (Array.isArray(m.steps) && m.steps.length) {
@@ -155,7 +188,15 @@
         });
         card.appendChild(steps);
       }
-      if (m.linkAction && m.linkAction.label) {
+      const extPrUrl = (m.linkAction && m.linkAction.externalUrl)
+        || (String(m.text || "").match(/https:\/\/github\.com\/[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+\/pull\/\d+/) || [null])[0];
+      if (extPrUrl) {
+        const btn = document.createElement("button");
+        btn.className = "msg-link";
+        btn.textContent = (m.linkAction && m.linkAction.label) || "Open PR on GitHub ↗";
+        btn.onclick = () => openExternal(extPrUrl);
+        card.appendChild(btn);
+      } else if (m.linkAction && m.linkAction.label) {
         const btn = document.createElement("button");
         btn.className = "msg-link";
         btn.textContent = m.linkAction.label;
@@ -251,9 +292,16 @@
         <div class="code-box">${esc(g.commandPreview || "")}</div>
         <div class="muted tiny mb">${esc(g.checksSummary || "")}</div>
       `;
+      const actions = document.createElement("div");
+      actions.className = "row gap";
+      if (g.prUrl) {
+        const prBtn = document.createElement("button");
+        prBtn.className = "btn-subtle";
+        prBtn.textContent = "Open PR on GitHub ↗";
+        prBtn.onclick = () => openExternal(g.prUrl);
+        actions.appendChild(prBtn);
+      }
       if (g.status === "PENDING") {
-        const actions = document.createElement("div");
-        actions.className = "row gap";
         const appBtn = document.createElement("button");
         appBtn.className = "btn-primary";
         appBtn.textContent = "Approve & Push PR";
@@ -271,8 +319,8 @@
         rejBtn.onclick = () => resolveApproval(g.id, false);
         actions.appendChild(appBtn);
         actions.appendChild(rejBtn);
-        card.appendChild(actions);
       }
+      if (actions.children.length) card.appendChild(actions);
       container.appendChild(card);
     });
   }
@@ -433,7 +481,10 @@
         body: JSON.stringify({ approve }),
       });
       const target = state.approvals.find((g) => g.id === id);
-      if (target) target.status = data.status || (approve ? "APPROVED" : "REJECTED");
+      if (target) {
+        target.status = data.status || (approve ? "APPROVED" : "REJECTED");
+        if (data.pr_url) target.prUrl = data.pr_url;
+      }
       renderApprovals();
       toast(data.pr_url ? `Opened PR #${data.pr_number}!` : `${approve ? "Approved" : "Rejected"} ${id}`);
     } catch (e) {
@@ -446,6 +497,35 @@
     const prompt = input.value.trim();
     if (!prompt) return;
     input.value = "";
+    const chosenModel = $("model-select").value || state.selectedModel || null;
+
+    if (state.chatMode === "local") {
+      const now = new Date().toTimeString().slice(0, 5);
+      state.localChat.push({ id: `lu-${Date.now()}`, isUser: true, senderLabel: "You", text: prompt, timestamp: now, via: state._viaVoice ? "Voice" : "PC" });
+      state._viaVoice = false;
+      renderChat();
+      try {
+        const history = state.localChat.map((m) => ({ role: m.isUser ? "user" : "assistant", content: m.text }));
+        const { data } = await api("/desktop/ollama/chat", {
+          method: "POST",
+          body: JSON.stringify({ model: chosenModel || "qwen2.5-coder:7b-16k", messages: history }),
+        });
+        state.localChat.push({
+          id: `la-${Date.now()}`,
+          isUser: false,
+          senderLabel: `Local Ollama (${data.model || chosenModel || "default"})`,
+          text: data.reply || "(empty response)",
+          timestamp: new Date().toTimeString().slice(0, 5),
+          badge: `${data.latency_ms} ms`,
+          badgePositive: true,
+        });
+        renderChat();
+      } catch (e) {
+        toast(`Local PC Ollama error: ${e.message}`, 5000);
+      }
+      return;
+    }
+
     const repo = $("repo-select").value || null;
     try {
       const { data } = await api("/proxy/api/v1/runs", {
@@ -456,10 +536,11 @@
           via: state._viaVoice ? "Voice" : "Desktop",
           runner: state.config.runner,
           repo_full_name: repo,
+          model_override: chosenModel,
         }),
       });
       state._viaVoice = false;
-      toast(`Dispatched ${data.run_id} (${data.runner})`);
+      toast(`Dispatched ${data.run_id} (${chosenModel || data.runner})`);
     } catch (e) {
       toast(`Failed to send command: ${e.message}`, 5000);
     }
@@ -586,7 +667,7 @@
         badgePositive: m.badge_positive !== false,
         steps: m.steps || [],
         approvalId: m.approval_id,
-        linkAction: m.link_label ? { label: m.link_label, reviewTab: m.link_review_tab } : null,
+        linkAction: m.link_label ? { label: m.link_label, reviewTab: m.link_review_tab, externalUrl: m.external_url || null } : null,
       };
       const idx = state.messages.findIndex((x) => x.id === msgObj.id);
       if (idx >= 0) state.messages[idx] = msgObj; else state.messages.push(msgObj);
@@ -603,12 +684,29 @@
       }
     } else if (m.event === "approval_resolved") {
       const g = state.approvals.find((x) => x.id === m.approval_id);
-      if (g) g.status = (m.status || "PENDING").toUpperCase();
+      if (g) {
+        g.status = (m.status || "PENDING").toUpperCase();
+        if (m.pr_url) g.prUrl = m.pr_url;
+      }
     } else if (m.event === "run_failed") {
       notifyDesktop("Forge Run Failed", m.error || "Unknown error");
       toast(`Run failed: ${m.error || "error"}`, 5000);
     }
     renderAll();
+  }
+
+  function mergeModels(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    const set = new Set([...state.availableModels, ...list]);
+    state.availableModels = Array.from(set);
+    renderModelDropdown();
+  }
+
+  async function refreshModelsFromBackend() {
+    try {
+      const { data } = await api("/proxy/api/v1/ping?runner=local");
+      mergeModels(data.available_models || []);
+    } catch {}
   }
 
   async function fetchState() {
@@ -623,6 +721,7 @@
       if (Array.isArray(data.diffs) && data.diffs.length) state.diffs = data.diffs;
       state.approvals.forEach((g) => state.seenGates.add(g.id));
       renderAll();
+      refreshModelsFromBackend();
       toast("Synced with Forge server");
     } catch (e) {
       toast(`Sync failed: ${e.message}. Check URL & API token in Infra.`, 5000);
@@ -637,11 +736,13 @@
       $("ping-results").textContent = `This PC Ollama (127.0.0.1:11434) unreachable (${data.error || "not running"})`;
       return;
     }
+    mergeModels(data.models || []);
     $("ping-results").textContent = `This PC Ollama online (${data.latency_ms} ms) — ${(data.models || []).length} models installed`;
     (data.models || []).forEach((m) => {
       const chip = document.createElement("span");
       chip.className = "qchip";
       chip.textContent = m;
+      chip.onclick = () => { state.selectedModel = m; renderModelDropdown(); toast(`Selected model: ${m}`); };
       box.appendChild(chip);
     });
   }
@@ -671,6 +772,22 @@
     document.querySelectorAll(".nav-item").forEach((b) => b.onclick = () => switchTab(b.dataset.tab));
     document.querySelectorAll(".subtab").forEach((b) => b.onclick = () => switchReviewSubtab(b.dataset.subtab));
     $("btn-refresh-state").onclick = fetchState;
+    $("cmd-mode-agent").onclick = () => {
+      state.chatMode = "agent";
+      $("cmd-mode-agent").classList.add("active");
+      $("cmd-mode-local").classList.remove("active");
+      $("command-input").placeholder = "Instruct Forge (e.g. Add a health badge to README.md)...";
+      renderChat();
+    };
+    $("cmd-mode-local").onclick = () => {
+      state.chatMode = "local";
+      $("cmd-mode-local").classList.add("active");
+      $("cmd-mode-agent").classList.remove("active");
+      $("command-input").placeholder = "Chat directly with this PC's Ollama (no VPS needed)...";
+      probePCOllama();
+      renderChat();
+    };
+    $("model-select").onchange = (e) => { state.selectedModel = e.target.value; };
     $("btn-send").onclick = sendCommand;
     $("command-input").addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendCommand(); }

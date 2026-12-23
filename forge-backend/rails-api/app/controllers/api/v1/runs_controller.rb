@@ -13,6 +13,8 @@ module Api
         raw_repo = params[:repo_full_name].to_s.strip
         repo_full_name = raw_repo.match?(%r{\A[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+\z}) ? raw_repo : nil
         base_branch = params[:base_branch].to_s.strip.presence
+        raw_model = params[:model_override].to_s.strip
+        model_override = raw_model.match?(%r{\A[a-zA-Z0-9._:/-]{1,80}\z}) ? raw_model : nil
 
         run = AgentRun.create!(
           id: "run-#{SecureRandom.hex(6)}",
@@ -20,6 +22,7 @@ module Api
           prompt: prompt,
           via: via,
           runner: runner,
+          model_override: model_override,
           repo_full_name: repo_full_name,
           base_branch: base_branch,
           status: "queued",

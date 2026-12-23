@@ -82,17 +82,19 @@ def complete_text(
     user_prompt: str,
     json_mode: bool = False,
     max_tokens: int = 1200,
+    model_override: str | None = None,
 ) -> tuple[str | None, str]:
     """Unified LLM call for Ollama, OpenAI, or OpenRouter."""
     cfg = resolve_provider(runner)
+    active_model = (model_override or "").strip() or cfg.model
     if not cfg.configured:
-        return None, cfg.model
+        return None, active_model
 
     try:
         if cfg.provider == "ollama":
             timeout_s = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "120"))
             body_dict: dict = {
-                "model": cfg.model,
+                "model": active_model,
                 "system": system_prompt,
                 "prompt": user_prompt,
                 "stream": False,
@@ -109,11 +111,11 @@ def complete_text(
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 text = (data.get("response") or "").strip()
-                return (text or None), cfg.model
+                return (text or None), active_model
         else:
             api_key = os.getenv("OPENAI_API_KEY") or os.getenv("OPENROUTER_API_KEY") or ""
             body_dict = {
-                "model": cfg.model,
+                "model": active_model,
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
@@ -137,11 +139,11 @@ def complete_text(
                 choices = data.get("choices") or []
                 if choices:
                     content = ((choices[0].get("message") or {}).get("content") or "").strip()
-                    return (content or None), cfg.model
+                    return (content or None), active_model
     except Exception as exc:
-        print(f"[orchestrator] LLM call failed ({cfg.provider}/{cfg.model}): {exc}")
+        print(f"[orchestrator] LLM call failed ({cfg.provider}/{active_model}): {exc}")
 
-    return None, cfg.model
+    return None, active_model
 
 
 def extract_json_object(raw: str | None) -> dict | None:
@@ -169,13 +171,19 @@ def extract_json_object(raw: str | None) -> dict | None:
     return None
 
 
-def generate_plan_summary(runner: Literal["vps", "local"], prompt: str, branch: str) -> tuple[str, str]:
+def generate_plan_summary(
+    runner: Literal["vps", "local"],
+    prompt: str,
+    branch: str,
+    model_override: str | None = None,
+) -> tuple[str, str]:
     text, model = complete_text(
         runner=runner,
         system_prompt="You are Forge PM Agent. Respond in 2 concise sentences.",
         user_prompt=f"Branch: {branch}\nTask: {prompt}",
         json_mode=False,
         max_tokens=180,
+        model_override=model_override,
     )
     if text:
         return text, model
@@ -184,10 +192,10 @@ def generate_plan_summary(runner: Literal["vps", "local"], prompt: str, branch: 
         return (
             f"Scoped plan for branch {branch}: analyzed \"{prompt}\", prepared isolated "
             f"Docker sandbox changes, verified tests, and completed security review.",
-            cfg.model,
+            model,
         )
     return (
-        f"Provider {cfg.provider} ({cfg.model}) unreachable — completed dry-run plan on {branch} "
+        f"Provider {cfg.provider} ({model}) unreachable — completed dry-run plan on {branch} "
         f"inside isolated sandbox.",
-        cfg.model,
+        model,
     )

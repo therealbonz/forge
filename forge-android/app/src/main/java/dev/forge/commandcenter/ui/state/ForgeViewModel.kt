@@ -183,6 +183,7 @@ class ForgeViewModel(
                             snackbarMessage = "Connected to Rails API"
                         )
                     }
+                    refreshAvailableModels(_uiState.value.runner)
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -259,7 +260,7 @@ class ForgeViewModel(
                 }
             }
             is BackendEvent.ApprovalResolved -> {
-                applyApprovalStatus(event.approvalId, event.status == ApprovalStatus.APPROVED)
+                applyApprovalStatus(event.approvalId, event.status == ApprovalStatus.APPROVED, event.prUrl)
             }
             is BackendEvent.AgentUpdated -> {
                 _uiState.update { state ->
@@ -359,6 +360,32 @@ class ForgeViewModel(
             )
         }
         persistSettings()
+        if (_uiState.value.backendMode == BackendMode.REMOTE) {
+            refreshAvailableModels(runner)
+        }
+    }
+
+    fun setSelectedCommandRepo(repoFullName: String?) {
+        _uiState.update { it.copy(selectedCommandRepo = repoFullName?.takeIf { s -> s.contains("/") }) }
+    }
+
+    fun setSelectedModel(model: String?) {
+        _uiState.update { it.copy(selectedModel = model?.takeIf { s -> s.isNotBlank() }) }
+    }
+
+    fun refreshAvailableModels(runner: ExecutionRunner = _uiState.value.runner) {
+        if (_uiState.value.backendMode != BackendMode.REMOTE) return
+        viewModelScope.launch {
+            val models = runCatching { remoteClient.fetchAvailableModels(runner) }.getOrDefault(emptyList())
+            if (models.isNotEmpty()) {
+                _uiState.update { state ->
+                    state.copy(
+                        availableModels = models,
+                        selectedModel = state.selectedModel?.takeIf { it in models }
+                    )
+                }
+            }
+        }
     }
 
     fun pingActiveRunner() {
@@ -371,6 +398,9 @@ class ForgeViewModel(
                         latencyMs = latency,
                         snackbarMessage = "${runner.displayLabel} healthy (${latency} ms)"
                     )
+                }
+                if (_uiState.value.backendMode == BackendMode.REMOTE) {
+                    refreshAvailableModels(runner)
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -413,14 +443,15 @@ class ForgeViewModel(
             val workspaceId = current.activeProjectId
             val runner = current.runner
             val explicitMention = Regex("""\b[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+\b""").containsMatchIn(prompt)
-            val targetRepo = if (explicitMention) null else {
+            val targetRepo = current.selectedCommandRepo ?: if (explicitMention) null else {
                 current.selectedRepoId?.takeIf { it.contains("/") }
                     ?: current.activeProject.repos.firstOrNull { it.fullName.contains("/") }?.fullName
             }
+            val modelOverride = current.selectedModel
             _uiState.update { it.copy(draftCommand = "", isOrchestrating = true) }
             viewModelScope.launch {
                 try {
-                    remoteClient.startRun(workspaceId, prompt, via, runner, targetRepo)
+                    remoteClient.startRun(workspaceId, prompt, via, runner, targetRepo, modelOverride)
                 } catch (e: Exception) {
                     _uiState.update {
                         it.copy(
@@ -638,14 +669,14 @@ class ForgeViewModel(
         }
     }
 
-    private fun applyApprovalStatus(approvalId: String, approve: Boolean) {
+    private fun applyApprovalStatus(approvalId: String, approve: Boolean, prUrl: String? = null) {
         _uiState.update { state ->
             var title = ""
             val nextStatus = if (approve) ApprovalStatus.APPROVED else ApprovalStatus.REJECTED
             val updatedApprovals = state.approvals.map { gate ->
                 if (gate.id == approvalId) {
                     title = gate.title
-                    gate.copy(status = nextStatus)
+                    gate.copy(status = nextStatus, prUrl = prUrl ?: gate.prUrl)
                 } else {
                     gate
                 }

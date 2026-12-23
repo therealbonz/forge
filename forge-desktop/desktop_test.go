@@ -75,3 +75,17 @@ func TestDesktopNonceEnforcement(t *testing.T) {
 		t.Fatalf("expected 200 with nonce, got %d", rec2.Code)
 	}
 }
+
+func TestSafeExternalURL(t *testing.T) {
+	if !isSafeExternalURL("https://github.com/therealbonz/forge/pull/1") {
+		t.Fatal("expected https URL to be allowed")
+	}
+	if !isSafeExternalURL("http://127.0.0.1:11434") {
+		t.Fatal("expected http URL to be allowed")
+	}
+	for _, bad := range []string{"javascript:alert(1)", "file:///etc/passwd", "data:text/html,hi", ""} {
+		if isSafeExternalURL(bad) {
+			t.Fatalf("expected unsafe URL %q to be rejected", bad)
+		}
+	}
+}

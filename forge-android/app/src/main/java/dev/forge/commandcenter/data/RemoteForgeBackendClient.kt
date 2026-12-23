@@ -101,6 +101,17 @@ class RemoteForgeBackendClient(
         }
     }
 
+    override suspend fun fetchAvailableModels(runner: ExecutionRunner): List<String> = withContext(Dispatchers.IO) {
+        val key = if (runner == ExecutionRunner.LOCAL) "local" else "vps"
+        val req = requestBuilder("/api/v1/ping?runner=$key").get().build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@withContext emptyList()
+            val json = JSONObject(res.body?.string().orEmpty().ifBlank { "{}" })
+            val arr = json.optJSONArray("available_models") ?: return@withContext emptyList()
+            (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotBlank() } }
+        }
+    }
+
     override suspend fun pingRunner(runner: ExecutionRunner): Int = withContext(Dispatchers.IO) {
         val key = if (runner == ExecutionRunner.LOCAL) "local" else "vps"
         val started = System.nanoTime()
@@ -119,7 +130,8 @@ class RemoteForgeBackendClient(
         prompt: String,
         via: String,
         runner: ExecutionRunner,
-        repoFullName: String?
+        repoFullName: String?,
+        modelOverride: String?
     ): String? = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("workspace_id", workspaceId)
@@ -128,6 +140,9 @@ class RemoteForgeBackendClient(
             .put("runner", if (runner == ExecutionRunner.LOCAL) "local" else "vps")
         if (!repoFullName.isNullOrBlank()) {
             body.put("repo_full_name", repoFullName.trim())
+        }
+        if (!modelOverride.isNullOrBlank()) {
+            body.put("model_override", modelOverride.trim())
         }
         val req = requestBuilder("/api/v1/runs")
             .post(body.toString().toRequestBody(JSON_MEDIA))
@@ -414,7 +429,8 @@ class RemoteForgeBackendClient(
                             }.getOrDefault(NavTab.REVIEW),
                             reviewTab = msg.optString("link_review_tab").takeIf { it.isNotBlank() }?.let {
                                 runCatching { ReviewTab.valueOf(it.uppercase()) }.getOrNull()
-                            }
+                            },
+                            externalUrl = msg.optString("external_url").takeIf { it.isNotBlank() }
                         )
                     } else null
                     val parsedDiffs = parseDiffFiles(msg.optJSONArray("diffs"))
@@ -444,7 +460,8 @@ class RemoteForgeBackendClient(
                     approvalId = msg.optString("approval_id"),
                     status = runCatching {
                         ApprovalStatus.valueOf(msg.optString("status", "PENDING").uppercase())
-                    }.getOrDefault(ApprovalStatus.PENDING)
+                    }.getOrDefault(ApprovalStatus.PENDING),
+                    prUrl = msg.optString("pr_url").takeIf { it.isNotBlank() }
                 )
                 "agent_updated" -> BackendEvent.AgentUpdated(
                     agentId = msg.optString("agent_id"),
@@ -568,7 +585,8 @@ class RemoteForgeBackendClient(
             status = runCatching { ApprovalStatus.valueOf(g.optString("status").uppercase()) }.getOrDefault(ApprovalStatus.PENDING),
             fileCount = g.optInt("fileCount", 1),
             checksSummary = g.optString("checksSummary"),
-            commandPreview = g.optString("commandPreview")
+            commandPreview = g.optString("commandPreview"),
+            prUrl = g.optString("prUrl").takeIf { it.isNotBlank() }
         )
 
         private fun parsePolicies(arr: JSONArray?): List<SecurityPolicy> {
@@ -597,7 +615,8 @@ class RemoteForgeBackendClient(
                     targetTab = runCatching { NavTab.valueOf(it.optString("targetTab", "REVIEW").uppercase()) }.getOrDefault(NavTab.REVIEW),
                     reviewTab = it.optString("reviewTab").takeIf { s -> s.isNotBlank() }?.let { rt ->
                         runCatching { ReviewTab.valueOf(rt.uppercase()) }.getOrNull()
-                    }
+                    },
+                    externalUrl = it.optString("externalUrl").takeIf { u -> u.isNotBlank() }
                 )
             }
             return ChatMessage(

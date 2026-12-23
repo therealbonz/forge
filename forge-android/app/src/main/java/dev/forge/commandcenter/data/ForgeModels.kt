@@ -64,7 +64,8 @@ data class ApprovalGate(
     val status: ApprovalStatus = ApprovalStatus.PENDING,
     val fileCount: Int,
     val checksSummary: String,
-    val commandPreview: String
+    val commandPreview: String,
+    val prUrl: String? = null
 )
 
 data class ChatStep(
@@ -75,7 +76,8 @@ data class ChatStep(
 data class ChatLinkAction(
     val label: String,
     val targetTab: NavTab,
-    val reviewTab: ReviewTab? = null
+    val reviewTab: ReviewTab? = null,
+    val externalUrl: String? = null
 )
 
 data class ChatMessage(
@@ -273,6 +275,9 @@ data class ForgeUiState(
     val ftpError: String? = null,
     val ftpPreview: FtpFilePreview? = null,
     val policies: List<SecurityPolicy> = DemoFixtures.initialPolicies,
+    val availableModels: List<String> = emptyList(),
+    val selectedModel: String? = null,
+    val selectedCommandRepo: String? = null,
     val voiceSheetVisible: Boolean = false,
     val draftCommand: String = "",
     val snackbarMessage: String? = null

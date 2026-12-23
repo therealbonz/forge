@@ -342,6 +342,23 @@ def git_commit_and_push(
     return {"branch": branch_name, "commit_sha": sha, "status": "pushed"}
 
 
+def cleanup_workspace(workspace_id: str) -> dict:
+    raw = (workspace_id or "").strip()
+    if not raw or raw in (".", "..", "default") or "/" in raw or "\\" in raw:
+        raise ValueError("Refusing to clean up unsafe workspace_id")
+    cleaned = SAFE_NAME_RE.sub("-", raw).strip(".-")
+    if not cleaned or cleaned == "default":
+        raise ValueError("Invalid workspace_id")
+    target = (WORKSPACES_ROOT / cleaned).resolve()
+    if WORKSPACES_ROOT not in target.parents or target == WORKSPACES_ROOT:
+        raise ValueError("Workspace path escapes root")
+    if not target.exists():
+        return {"workspace_id": cleaned, "deleted": False, "status": "not_found"}
+    import shutil
+    shutil.rmtree(target)
+    return {"workspace_id": cleaned, "deleted": True, "status": "cleaned"}
+
+
 class SandboxHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         return
@@ -423,6 +440,9 @@ class SandboxHandler(BaseHTTPRequestHandler):
                     commit_message=str(body.get("commit_message", "Forge agent update")),
                     github_token=str(body.get("github_token", "")),
                 )
+                self._send_json(200, result)
+            elif self.path == "/workspace/cleanup":
+                result = cleanup_workspace(workspace_id=str(body.get("workspace_id", "")))
                 self._send_json(200, result)
             else:
                 self._send_json(404, {"error": "not found"})

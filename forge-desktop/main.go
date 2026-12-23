@@ -67,6 +67,8 @@ func (s *appServer) routes() http.Handler {
 	mux.HandleFunc("/desktop/config", s.handleConfig)
 	mux.HandleFunc("/desktop/ws-url", s.handleWSURL)
 	mux.HandleFunc("/desktop/ollama", s.handleOllamaTags)
+	mux.HandleFunc("/desktop/ollama/chat", s.handleOllamaChat)
+	mux.HandleFunc("/desktop/open-url", s.handleOpenURL)
 	mux.HandleFunc("/desktop/shell/local", s.handleLocalShell)
 	mux.HandleFunc("/desktop/info", s.handleInfo)
 	mux.HandleFunc("/desktop/quit", s.handleQuit)
@@ -199,6 +201,96 @@ func (s *appServer) handleOllamaTags(w http.ResponseWriter, r *http.Request) {
 		"reachable":  resp.StatusCode >= 200 && resp.StatusCode < 300,
 		"latency_ms": time.Since(started).Milliseconds(),
 		"models":     names,
+	})
+}
+
+func isSafeExternalURL(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	return strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://")
+}
+
+func (s *appServer) handleOpenURL(w http.ResponseWriter, r *http.Request) {
+	if !s.requireNonce(w, r) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	var req struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
+		return
+	}
+	target := strings.TrimSpace(req.URL)
+	if !isSafeExternalURL(target) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "only http/https URLs allowed"})
+		return
+	}
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", target)
+	} else {
+		cmd = exec.Command("xdg-open", target)
+	}
+	_ = cmd.Start()
+	writeJSON(w, http.StatusOK, map[string]any{"opened": target})
+}
+
+func (s *appServer) handleOllamaChat(w http.ResponseWriter, r *http.Request) {
+	if !s.requireNonce(w, r) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	var req struct {
+		Model    string              `json:"model"`
+		Messages []map[string]string `json:"messages"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
+		return
+	}
+	model := strings.TrimSpace(req.Model)
+	if model == "" {
+		model = "qwen2.5-coder:7b-16k"
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"model":    model,
+		"messages": req.Messages,
+		"stream":   false,
+	})
+	started := time.Now()
+	client := &http.Client{Timeout: 120 * time.Second}
+	resp, err := client.Post("http://127.0.0.1:11434/api/chat", "application/json", bytes.NewReader(payload))
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "Local PC Ollama unreachable: " + err.Error()})
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": fmt.Sprintf("Ollama HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(rawErr)))})
+		return
+	}
+	var parsed struct {
+		Model   string `json:"model"`
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "invalid Ollama response"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"model":      parsed.Model,
+		"reply":      parsed.Message.Content,
+		"latency_ms": time.Since(started).Milliseconds(),
 	})
 }
 
@@ -461,10 +553,17 @@ func main() {
 	}()
 
 	if !*noBrowser {
+		var stopTray func()
+		if runtime.GOOS == "windows" {
+			stopTray = startTray(
+				func() { launchDesktopWindow(appURL) },
+				func() { srv.quitOnce.Do(func() { close(srv.quitCh) }) },
+			)
+			defer stopTray()
+		}
 		cmd := launchDesktopWindow(appURL)
-		if cmd != nil {
+		if cmd != nil && runtime.GOOS != "windows" {
 			go func() {
-				// Exit cleanly when the Edge/Chrome app window closes (only if it stayed up >2s).
 				started := time.Now()
 				_ = cmd.Wait()
 				if time.Since(started) > 2*time.Second {

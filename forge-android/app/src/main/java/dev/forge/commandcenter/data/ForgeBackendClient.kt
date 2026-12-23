@@ -37,7 +37,7 @@ sealed interface BackendEvent {
         val diffs: List<DiffFile> = emptyList(),
         val approvalGate: ApprovalGate? = null
     ) : BackendEvent
-    data class ApprovalResolved(val approvalId: String, val status: ApprovalStatus) : BackendEvent
+    data class ApprovalResolved(val approvalId: String, val status: ApprovalStatus, val prUrl: String? = null) : BackendEvent
     data class AgentUpdated(val agentId: String, val status: AgentStatus?, val autoMode: Boolean?) : BackendEvent
     data class PolicyUpdated(val policyId: String, val enabled: Boolean) : BackendEvent
     data class DiffNoteAdded(val fileId: String, val body: String) : BackendEvent
@@ -55,13 +55,15 @@ interface ForgeBackendClient {
     fun disconnect() {}
     suspend fun fetchState(): BackendBootstrapState? = null
     suspend fun fetchGitHubRepoDetail(fullName: String): GitHubRepoDetail? = null
+    suspend fun fetchAvailableModels(runner: ExecutionRunner): List<String> = emptyList()
     suspend fun pingRunner(runner: ExecutionRunner): Int
     suspend fun startRun(
         workspaceId: String,
         prompt: String,
         via: String,
         runner: ExecutionRunner,
-        repoFullName: String? = null
+        repoFullName: String? = null,
+        modelOverride: String? = null
     ): String? = null
     suspend fun resolveApproval(approvalId: String, approve: Boolean) {}
     suspend fun updateAgent(agentId: String, status: AgentStatus? = null, autoMode: Boolean? = null) {}

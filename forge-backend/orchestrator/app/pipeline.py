@@ -58,7 +58,12 @@ def _pick_test_command(files: list[str], changed_paths: list[str]) -> str:
     return "git status -s"
 
 
-def _select_candidate_files(runner: str, prompt: str, repo_files: list[str]) -> tuple[list[str], str]:
+def _select_candidate_files(
+    runner: str,
+    prompt: str,
+    repo_files: list[str],
+    model_override: str | None = None,
+) -> tuple[list[str], str]:
     listing = "\n".join(repo_files[:60])
     raw, model = complete_text(
         runner=runner,  # type: ignore[arg-type]
@@ -70,6 +75,7 @@ def _select_candidate_files(runner: str, prompt: str, repo_files: list[str]) -> 
         user_prompt=f"Task: {prompt}\n\nRepository files:\n{listing}",
         json_mode=True,
         max_tokens=160,
+        model_override=model_override,
     )
     data = extract_json_object(raw) or {}
     picked = [f for f in (data.get("files") or []) if isinstance(f, str) and f in repo_files][:2]
@@ -82,6 +88,7 @@ def _generate_edits(
     repo_full_name: str,
     repo_files: list[str],
     file_contents: dict[str, str],
+    model_override: str | None = None,
 ) -> tuple[dict | None, str]:
     context_blocks = []
     for path, content in file_contents.items():
@@ -107,6 +114,7 @@ def _generate_edits(
         ),
         json_mode=True,
         max_tokens=2000,
+        model_override=model_override,
     )
     return extract_json_object(raw), model
 
@@ -160,7 +168,7 @@ async def execute_run_pipeline(
     # Plan-only fallback when no sandbox or target repo is present
     if not sandbox.configured or not target_repo:
         plan_text, model_used = await asyncio.to_thread(
-            generate_plan_summary, req.runner, req.prompt, req.branch
+            generate_plan_summary, req.runner, req.prompt, req.branch, req.model_override
         )
         emit(
             RunEvent(
@@ -275,7 +283,9 @@ async def execute_run_pipeline(
     )
 
     # 3. Select files & generate structured edits
-    chosen_paths, model_used = await asyncio.to_thread(_select_candidate_files, req.runner, req.prompt, repo_files)
+    chosen_paths, model_used = await asyncio.to_thread(
+        _select_candidate_files, req.runner, req.prompt, repo_files, req.model_override
+    )
     file_contents: dict[str, str] = {}
     for rel_path in chosen_paths:
         try:
@@ -285,7 +295,7 @@ async def execute_run_pipeline(
             continue
 
     edit_plan, model_used = await asyncio.to_thread(
-        _generate_edits, req.runner, req.prompt, target_repo, repo_files, file_contents
+        _generate_edits, req.runner, req.prompt, target_repo, repo_files, file_contents, req.model_override
     )
     edits = (edit_plan or {}).get("edits") or []
     summary = (edit_plan or {}).get("summary") or f"Prepared changes on {branch_name} for: {req.prompt}"

@@ -54,8 +54,15 @@
         <div id="chat-feed" class="chat-feed"></div>
         <div class="composer">
           <div class="composer-row">
+            <div class="segmented">
+              <button id="cmd-mode-agent" class="seg active">Forge Agent</button>
+              <button id="cmd-mode-local" class="seg">Direct PC Ollama</button>
+            </div>
             <select id="repo-select" class="select">
               <option value="">Auto / repo in prompt</option>
+            </select>
+            <select id="model-select" class="select">
+              <option value="">Default model</option>
             </select>
             <button id="btn-voice" class="btn-subtle" title="Dictate command">Mic</button>
             <span id="voice-status" class="muted tiny"></span>

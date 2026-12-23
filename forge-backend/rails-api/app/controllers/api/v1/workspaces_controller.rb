@@ -55,11 +55,11 @@ module Api
 
       def serialize_approval(g)
         pr_url = g.meta.is_a?(Hash) ? g.meta["pr_url"] : nil
-        checks = pr_url.present? ? "#{g.checks_summary} · PR: #{pr_url}" : g.checks_summary
         {
           id: g.id, workspaceId: g.workspace_id, title: g.title, summary: g.summary,
           agentName: g.agent_name, risk: g.risk.upcase, status: g.status.upcase,
-          fileCount: g.file_count, checksSummary: checks, commandPreview: g.command_preview
+          fileCount: g.file_count, checksSummary: g.checks_summary,
+          commandPreview: g.command_preview, prUrl: pr_url
         }
       end
 
