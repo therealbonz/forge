@@ -121,6 +121,7 @@ fun InfraScreen(
                         value = state.backendUrl,
                         onValueChange = onBackendUrlChange,
                         label = { Text("Rails API URL") },
+                        supportingText = { Text("Phone: http://<LAN-IP>:3000 · Emulator: 10.0.2.2:3000") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
