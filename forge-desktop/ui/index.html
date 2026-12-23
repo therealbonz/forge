@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Forge Command Center</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230B111B'/%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%23111827' stroke='%2338BDF8' stroke-width='3'/%3E%3Cpath d='M21 19h24v7H29v8h13v7H29v12h-8V19z' fill='%2338BDF8'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">F</div>
+        <div>
+          <div class="brand-name">Forge</div>
+          <div class="brand-sub">Desktop Command</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-tab="command"><span>Command</span></button>
+        <button class="nav-item" data-tab="review"><span>Review</span><span id="nav-gate-badge" class="badge hidden">0</span></button>
+        <button class="nav-item" data-tab="agents"><span>Agents</span></button>
+        <button class="nav-item" data-tab="shell"><span>Shell</span></button>
+        <button class="nav-item" data-tab="ftp"><span>FTPS</span></button>
+        <button class="nav-item" data-tab="infra"><span>Infra</span></button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="conn-pill">
+          <span id="conn-dot" class="dot offline"></span>
+          <span id="conn-label">Not connected</span>
+        </div>
+        <button id="btn-runner-toggle" class="btn-subtle full">Runner: Local Ollama</button>
+        <button id="btn-quit" class="btn-ghost full">Quit App</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <span id="top-title" class="page-title">Command</span>
+          <span id="top-project" class="chip">billing-api</span>
+        </div>
+        <div class="topbar-right">
+          <div id="pipeline-strip" class="pipeline-strip"></div>
+          <button id="btn-refresh-state" class="btn-subtle">Sync</button>
+        </div>
+      </header>
+
+      <!-- COMMAND -->
+      <section id="tab-command" class="tab-view active">
+        <div id="chat-feed" class="chat-feed"></div>
+        <div class="composer">
+          <div class="composer-row">
+            <select id="repo-select" class="select">
+              <option value="">Auto / repo in prompt</option>
+            </select>
+            <button id="btn-voice" class="btn-subtle" title="Dictate command">Mic</button>
+            <span id="voice-status" class="muted tiny"></span>
+          </div>
+          <div class="composer-input-row">
+            <textarea id="command-input" rows="2" placeholder="Instruct Forge (e.g. Add a health badge to README.md)..."></textarea>
+            <button id="btn-send" class="btn-primary">Send</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- REVIEW -->
+      <section id="tab-review" class="tab-view">
+        <div class="subtabs">
+          <button class="subtab active" data-subtab="diffs">Diffs</button>
+          <button class="subtab" data-subtab="approvals">Approvals <span id="sub-gate-count"></span></button>
+          <button class="subtab" data-subtab="github">GitHub Repos</button>
+        </div>
+
+        <div id="review-diffs" class="subview active split-view">
+          <div id="diff-file-list" class="pane-list"></div>
+          <div class="pane-detail">
+            <div id="diff-header" class="diff-header">Select a file to inspect diff</div>
+            <pre id="diff-lines" class="diff-lines"></pre>
+            <div class="diff-note-bar">
+              <input id="diff-note-input" type="text" placeholder="Queue a review note for the Coding Agent..." />
+              <button id="btn-add-note" class="btn-subtle">Add Note</button>
+            </div>
+            <div id="diff-notes-list" class="diff-notes"></div>
+          </div>
+        </div>
+
+        <div id="review-approvals" class="subview scroll-pane">
+          <div id="approvals-list" class="card-stack"></div>
+        </div>
+
+        <div id="review-github" class="subview split-view">
+          <div id="repo-list" class="pane-list"></div>
+          <div id="repo-detail" class="pane-detail scroll-pane">
+            <div class="muted">Select a repository to inspect files, commits, and open PRs.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AGENTS -->
+      <section id="tab-agents" class="tab-view scroll-pane">
+        <div id="agents-grid" class="grid-2"></div>
+      </section>
+
+      <!-- SHELL -->
+      <section id="tab-shell" class="tab-view">
+        <div class="shell-toolbar">
+          <div class="segmented">
+            <button id="host-vps" class="seg active">VPS Sandbox</button>
+            <button id="host-local" class="seg">Local PC (PowerShell)</button>
+          </div>
+          <button id="btn-shell-clear" class="btn-subtle">Clear</button>
+        </div>
+        <div id="shell-quick" class="quick-chips"></div>
+        <div id="terminal-out" class="terminal-out"></div>
+        <div class="shell-input-row">
+          <span id="shell-prompt" class="prompt-glyph">$</span>
+          <input id="shell-input" type="text" placeholder="Enter command (destructive commands trigger confirmation)..." />
+          <button id="btn-shell-run" class="btn-primary">Run</button>
+        </div>
+      </section>
+
+      <!-- FTPS -->
+      <section id="tab-ftp" class="tab-view scroll-pane">
+        <div class="card ftp-connect-card">
+          <div class="ftp-grid">
+            <input id="ftp-host" type="text" placeholder="Host (forge.therealbonz.com)" />
+            <input id="ftp-port" type="text" placeholder="Port" value="21" />
+            <input id="ftp-user" type="text" placeholder="Username" />
+            <input id="ftp-pass" type="password" placeholder="Password" />
+          </div>
+          <div class="ftp-actions-row">
+            <label class="toggle-inline"><input id="ftp-tls" type="checkbox" checked /> Explicit FTPS (TLS)</label>
+            <div class="spacer"></div>
+            <button id="btn-ftp-disconnect" class="btn-subtle hidden">Disconnect</button>
+            <button id="btn-ftp-connect" class="btn-primary">Connect</button>
+          </div>
+        </div>
+
+        <div id="ftp-browser" class="card hidden">
+          <div class="ftp-bar">
+            <button id="btn-ftp-up" class="btn-subtle">Up</button>
+            <code id="ftp-path" class="ftp-path">/</code>
+            <button id="btn-ftp-refresh" class="btn-subtle">Refresh</button>
+            <button id="btn-ftp-mkdir" class="btn-subtle">New Folder</button>
+            <button id="btn-ftp-newfile" class="btn-subtle">New File</button>
+            <label class="btn-primary file-btn">Upload File<input id="ftp-file-input" type="file" hidden /></label>
+          </div>
+          <div id="ftp-entries" class="ftp-list"></div>
+        </div>
+
+        <div id="ftp-editor" class="card hidden">
+          <div class="ftp-bar">
+            <strong id="ftp-editor-path"></strong>
+            <div class="spacer"></div>
+            <button id="btn-ftp-save" class="btn-primary">Save</button>
+            <button id="btn-ftp-close-editor" class="btn-subtle">Close</button>
+          </div>
+          <textarea id="ftp-editor-body" class="code-area" rows="12"></textarea>
+        </div>
+      </section>
+
+      <!-- INFRA -->
+      <section id="tab-infra" class="tab-view scroll-pane">
+        <div class="grid-2">
+          <div class="card">
+            <h3>Forge Backend Connection</h3>
+            <label class="field">
+              <span>Rails API URL</span>
+              <input id="cfg-url" type="text" placeholder="https://forge.therealbonz.com" />
+            </label>
+            <label class="field">
+              <span>API Token (saved locally on your PC)</span>
+              <input id="cfg-token" type="password" placeholder="FORGE_API_TOKEN" />
+            </label>
+            <div class="row gap">
+              <button id="btn-save-connect" class="btn-primary">Save &amp; Connect</button>
+              <button id="btn-enable-notif" class="btn-subtle">Enable Desktop Alerts</button>
+            </div>
+            <div id="cfg-path" class="muted tiny mt"></div>
+          </div>
+
+          <div class="card">
+            <h3>Runners &amp; Local PC Ollama</h3>
+            <div class="row gap mb">
+              <button id="btn-ping-vps" class="btn-subtle">Ping VPS</button>
+              <button id="btn-ping-local" class="btn-subtle">Ping Remote Ollama</button>
+              <button id="btn-probe-pc-ollama" class="btn-subtle">Check This PC Ollama</button>
+            </div>
+            <div id="ping-results" class="muted tiny">No health checks run yet.</div>
+            <div id="pc-ollama-models" class="quick-chips mt"></div>
+          </div>
+        </div>
+
+        <div class="card mt">
+          <h3>Security Policies</h3>
+          <div id="policies-list" class="card-stack"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Guard confirmation modal -->
+  <div id="modal-overlay" class="modal-overlay hidden">
+    <div class="modal">
+      <h3 id="modal-title">Confirm Action</h3>
+      <p id="modal-body" class="muted"></p>
+      <pre id="modal-code" class="modal-code hidden"></pre>
+      <div class="row gap right">
+        <button id="modal-cancel" class="btn-subtle">Cancel</button>
+        <button id="modal-confirm" class="btn-danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>window.__FORGE_NONCE__ = "__FORGE_DESKTOP_NONCE__";</script>
+  <script src="/app.js"></script>
+</body>
+</html>

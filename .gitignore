@@ -26,6 +26,10 @@ forge-backend/rails-api/.bundle/
 .pytest_cache/
 .venv/
 
+# Desktop build outputs
+forge-desktop/dist/
+*.exe
+
 # OS
 .DS_Store
 Thumbs.db
