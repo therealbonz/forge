@@ -176,31 +176,37 @@ fun TerminalScreen(
             }
         }
 
-        // Quick Command Chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            listOf("whoami", "ls -la", "uname -a", "git status", "git push --force", "clear").forEach { cmd ->
-                val risky = cmd.contains("--force")
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .border(1.dp, if (risky) sem.warning.copy(alpha = 0.45f) else sem.hairline, RoundedCornerShape(8.dp))
-                        .clickable { onRunCommand(cmd) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = cmd,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                        color = if (risky) sem.warning else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+        // Quick Command Chips (2 compact categorized rows)
+        val systemCommands = listOf(
+            QuickCommand("pwd", "pwd"),
+            QuickCommand("ls -la", "ls -la"),
+            QuickCommand("files", "find . -maxdepth 2"),
+            QuickCommand("whoami", "whoami"),
+            QuickCommand("uname", "uname -sr"),
+            QuickCommand("disk", "df -h /workspaces"),
+            QuickCommand("mem", "free -m"),
+            QuickCommand("ps", "ps"),
+            QuickCommand("date", "date -u"),
+            QuickCommand("env", "env"),
+            QuickCommand("clear", "clear")
+        )
+        val devCommands = listOf(
+            QuickCommand("git status", "git status"),
+            QuickCommand("git log", "git log -n 5 --oneline"),
+            QuickCommand("branches", "git branch -a"),
+            QuickCommand("diff stat", "git diff --stat"),
+            QuickCommand("clone forge", "git clone https://github.com/therealbonz/forge.git"),
+            QuickCommand("python3", "python3 --version"),
+            QuickCommand("git ver", "git --version"),
+            QuickCommand("curl ver", "curl --version | head -n 1"),
+            QuickCommand("jq ver", "jq --version"),
+            QuickCommand("force push", "git push --force", risky = true),
+            QuickCommand("rm -rf", "rm -rf /tmp/test", risky = true)
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            QuickCommandRow(commands = systemCommands, onRunCommand = onRunCommand)
+            QuickCommandRow(commands = devCommands, onRunCommand = onRunCommand)
         }
 
         // Command Input
@@ -314,6 +320,48 @@ private fun SafetyGateSheet(
                 ) {
                     Text("Block")
                 }
+            }
+        }
+    }
+}
+
+private data class QuickCommand(
+    val label: String,
+    val command: String,
+    val risky: Boolean = false
+)
+
+@Composable
+private fun QuickCommandRow(
+    commands: List<QuickCommand>,
+    onRunCommand: (String) -> Unit
+) {
+    val sem = LocalForgeColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        commands.forEach { item ->
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(
+                        1.dp,
+                        if (item.risky) sem.warning.copy(alpha = 0.45f) else sem.hairline,
+                        RoundedCornerShape(8.dp)
+                    )
+                    .clickable { onRunCommand(item.command) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = item.label,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    color = if (item.risky) sem.warning else MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
