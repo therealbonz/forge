@@ -4,7 +4,7 @@ from fastapi import BackgroundTasks, FastAPI, Query
 
 from .guard import check_command
 from .pipeline import execute_run_pipeline
-from .providers import resolve_provider
+from .providers import check_ollama_tags, resolve_provider
 from .schemas import (
     GuardCheckRequest,
     GuardCheckResponse,
@@ -29,11 +29,17 @@ def health() -> dict[str, str]:
 @app.get("/models/ping", response_model=PingResponse)
 def models_ping(runner: RunnerType = Query("vps")) -> PingResponse:
     cfg = resolve_provider(runner)
+    reachable = True
+    models: list[str] = []
+    if cfg.provider == "ollama" and cfg.configured:
+        reachable, models = check_ollama_tags(cfg.base_url)
     return PingResponse(
         runner=runner,
         provider=cfg.provider,
         model=cfg.model,
         live_provider_configured=cfg.configured,
+        reachable=reachable,
+        available_models=models,
     )
 
 

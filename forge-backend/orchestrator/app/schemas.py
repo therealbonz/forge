@@ -61,6 +61,8 @@ class PingResponse(BaseModel):
     provider: str
     model: str
     live_provider_configured: bool
+    reachable: bool = True
+    available_models: list[str] = Field(default_factory=list)
 
 
 class GuardCheckRequest(BaseModel):
