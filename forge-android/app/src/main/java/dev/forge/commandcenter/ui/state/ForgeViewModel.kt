@@ -156,8 +156,9 @@ class ForgeViewModel(
                 val bootstrap = remoteClient.fetchState()
                 if (bootstrap != null) {
                     _uiState.update { state ->
-                        val mergedDiffs = state.diffFiles.map { file ->
-                            val notes = bootstrap.diffNotes[file.id] ?: emptyList()
+                        val baseDiffs = bootstrap.diffs.ifEmpty { state.diffFiles }
+                        val mergedDiffs = baseDiffs.map { file ->
+                            val notes = bootstrap.diffNotes[file.id] ?: file.reviewNotes
                             file.copy(reviewNotes = notes)
                         }
                         state.copy(
@@ -169,6 +170,7 @@ class ForgeViewModel(
                             policies = bootstrap.policies,
                             messages = bootstrap.messages.ifEmpty { state.messages },
                             diffFiles = mergedDiffs,
+                            activeDiffFileId = if (bootstrap.diffs.isNotEmpty()) mergedDiffs.first().id else state.activeDiffFileId,
                             snackbarMessage = "Connected to Rails API"
                         )
                     }
@@ -219,11 +221,27 @@ class ForgeViewModel(
                     } else {
                         state.messages + event.message
                     }
+                    val nextDiffs = if (event.diffs.isNotEmpty()) event.diffs else state.diffFiles
+                    val nextActiveDiff = if (event.diffs.isNotEmpty()) event.diffs.first().id else state.activeDiffFileId
+                    val nextApprovals = event.approvalGate?.let { gate ->
+                        if (state.approvals.any { it.id == gate.id }) {
+                            state.approvals.map { if (it.id == gate.id) gate else it }
+                        } else {
+                            listOf(gate) + state.approvals
+                        }
+                    } ?: state.approvals
                     state.copy(
                         isOrchestrating = !event.completed,
                         pipeline = event.pipeline ?: state.pipeline,
                         messages = nextMessages,
-                        snackbarMessage = if (event.completed) "Agent run completed" else state.snackbarMessage
+                        diffFiles = nextDiffs,
+                        activeDiffFileId = nextActiveDiff,
+                        approvals = nextApprovals,
+                        snackbarMessage = when {
+                            event.approvalGate != null -> "PR approval gate ready: ${event.approvalGate.title}"
+                            event.completed -> "Agent run completed"
+                            else -> state.snackbarMessage
+                        }
                     )
                 }
             }
@@ -377,12 +395,18 @@ class ForgeViewModel(
         if (prompt.isEmpty()) return
 
         if (_uiState.value.backendMode == BackendMode.REMOTE) {
-            val workspaceId = _uiState.value.activeProjectId
-            val runner = _uiState.value.runner
+            val current = _uiState.value
+            val workspaceId = current.activeProjectId
+            val runner = current.runner
+            val explicitMention = Regex("""\b[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+\b""").containsMatchIn(prompt)
+            val targetRepo = if (explicitMention) null else {
+                current.selectedRepoId?.takeIf { it.contains("/") }
+                    ?: current.activeProject.repos.firstOrNull { it.fullName.contains("/") }?.fullName
+            }
             _uiState.update { it.copy(draftCommand = "", isOrchestrating = true) }
             viewModelScope.launch {
                 try {
-                    remoteClient.startRun(workspaceId, prompt, via, runner)
+                    remoteClient.startRun(workspaceId, prompt, via, runner, targetRepo)
                 } catch (e: Exception) {
                     _uiState.update {
                         it.copy(
@@ -584,7 +608,18 @@ class ForgeViewModel(
         applyApprovalStatus(approvalId, approve)
         if (_uiState.value.backendMode == BackendMode.REMOTE) {
             viewModelScope.launch {
-                runCatching { remoteClient.resolveApproval(approvalId, approve) }
+                try {
+                    remoteClient.resolveApproval(approvalId, approve)
+                } catch (e: Exception) {
+                    _uiState.update { state ->
+                        state.copy(
+                            approvals = state.approvals.map { gate ->
+                                if (gate.id == approvalId) gate.copy(status = ApprovalStatus.PENDING) else gate
+                            },
+                            snackbarMessage = "Approval failed: ${e.message ?: "unknown error"}"
+                        )
+                    }
+                }
             }
         }
     }

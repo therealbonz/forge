@@ -28,6 +28,9 @@ class OrchestratorClient
       prompt: run.prompt,
       via: run.via,
       runner: run.runner,
+      repo_full_name: run.repo_full_name,
+      base_branch: run.base_branch,
+      github_token: ENV["GITHUB_TOKEN"].presence,
       callback_url: "#{callback_base}/api/v1/internal/runs/#{run.id}/events",
       callback_token: ENV["FORGE_INTERNAL_TOKEN"],
       require_approval_for_writes: true

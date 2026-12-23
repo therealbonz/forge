@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.request
 from dataclasses import dataclass
 from typing import Literal
@@ -50,7 +51,6 @@ def resolve_provider(runner: Literal["vps", "local"]) -> ProviderConfig:
             base_url=endpoint,
             configured=True,
         )
-    # If no cloud LLM key is configured on the VPS, fall back to Tailscale/local Ollama automatically.
     if os.getenv("OLLAMA_BASE_URL"):
         return _ollama_config()
 
@@ -76,70 +76,118 @@ def check_ollama_tags(base_url: str, timeout_s: float = 5.0) -> tuple[bool, list
         return False, []
 
 
-def generate_plan_summary(runner: Literal["vps", "local"], prompt: str, branch: str) -> tuple[str, str]:
-    """
-    Calls the configured LLM provider (OpenAI, OpenRouter, or local Ollama),
-    falling back gracefully to a deterministic sandbox response when no API key
-    or local daemon is configured.
-    """
+def complete_text(
+    runner: Literal["vps", "local"],
+    system_prompt: str,
+    user_prompt: str,
+    json_mode: bool = False,
+    max_tokens: int = 1200,
+) -> tuple[str | None, str]:
+    """Unified LLM call for Ollama, OpenAI, or OpenRouter."""
     cfg = resolve_provider(runner)
     if not cfg.configured:
-        summary = (
-            f"Scoped plan for branch {branch}: analyzed \"{prompt}\", prepared isolated "
-            f"Docker sandbox changes, verified tests, and completed security review."
-        )
-        return summary, cfg.model
+        return None, cfg.model
 
     try:
         if cfg.provider == "ollama":
-            timeout_s = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "90"))
-            payload = json.dumps({
+            timeout_s = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "120"))
+            body_dict: dict = {
                 "model": cfg.model,
-                "prompt": f"In 2 concise sentences, outline an engineering plan for branch {branch}: {prompt}",
+                "system": system_prompt,
+                "prompt": user_prompt,
                 "stream": False,
-            }).encode("utf-8")
+                "options": {"temperature": 0.2, "num_predict": max_tokens},
+            }
+            if json_mode:
+                body_dict["format"] = "json"
             req = urllib.request.Request(
                 cfg.endpoint,
-                data=payload,
+                data=json.dumps(body_dict).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 text = (data.get("response") or "").strip()
-                if text:
-                    return text, cfg.model
+                return (text or None), cfg.model
         else:
             api_key = os.getenv("OPENAI_API_KEY") or os.getenv("OPENROUTER_API_KEY") or ""
-            payload = json.dumps({
+            body_dict = {
                 "model": cfg.model,
                 "messages": [
-                    {"role": "system", "content": "You are Forge PM Agent. Respond in 2 concise sentences."},
-                    {"role": "user", "content": f"Branch: {branch}\nTask: {prompt}"},
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
                 ],
-                "max_tokens": 140,
-            }).encode("utf-8")
+                "max_tokens": max_tokens,
+                "temperature": 0.2,
+            }
+            if json_mode:
+                body_dict["response_format"] = {"type": "json_object"}
             req = urllib.request.Request(
                 cfg.endpoint,
-                data=payload,
+                data=json.dumps(body_dict).encode("utf-8"),
                 headers={
                     "Content-Type": "application/json",
                     "Authorization": f"Bearer {api_key}",
                 },
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=60) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 choices = data.get("choices") or []
                 if choices:
                     content = ((choices[0].get("message") or {}).get("content") or "").strip()
-                    if content:
-                        return content, cfg.model
-    except Exception:
+                    return (content or None), cfg.model
+    except Exception as exc:
+        print(f"[orchestrator] LLM call failed ({cfg.provider}/{cfg.model}): {exc}")
+
+    return None, cfg.model
+
+
+def extract_json_object(raw: str | None) -> dict | None:
+    if not raw:
+        return None
+    text = raw.strip()
+    # Strip markdown code fences if present
+    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.S)
+    if fence:
+        text = fence.group(1)
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else None
+    except json.JSONDecodeError:
         pass
 
-    fallback = (
-        f"Provider {cfg.provider} ({cfg.model}) unreachable — completed dry-run plan on {branch} "
-        f"inside isolated sandbox."
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        try:
+            parsed = json.loads(text[start : end + 1])
+            return parsed if isinstance(parsed, dict) else None
+        except json.JSONDecodeError:
+            return None
+    return None
+
+
+def generate_plan_summary(runner: Literal["vps", "local"], prompt: str, branch: str) -> tuple[str, str]:
+    text, model = complete_text(
+        runner=runner,
+        system_prompt="You are Forge PM Agent. Respond in 2 concise sentences.",
+        user_prompt=f"Branch: {branch}\nTask: {prompt}",
+        json_mode=False,
+        max_tokens=180,
     )
-    return fallback, cfg.model
+    if text:
+        return text, model
+    cfg = resolve_provider(runner)
+    if not cfg.configured:
+        return (
+            f"Scoped plan for branch {branch}: analyzed \"{prompt}\", prepared isolated "
+            f"Docker sandbox changes, verified tests, and completed security review.",
+            cfg.model,
+        )
+    return (
+        f"Provider {cfg.provider} ({cfg.model}) unreachable — completed dry-run plan on {branch} "
+        f"inside isolated sandbox.",
+        cfg.model,
+    )

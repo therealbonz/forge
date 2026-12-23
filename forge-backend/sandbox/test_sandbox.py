@@ -19,6 +19,26 @@ class TestSandbox(unittest.TestCase):
         self.assertTrue(str(cwd).startswith(str(server.WORKSPACES_ROOT)))
         self.assertNotIn("..", cwd.name)
 
+    def test_blocks_unsafe_repo_paths(self):
+        repo_dir = server.safe_workspace_dir("run-1") / "repo"
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        with self.assertRaises(ValueError):
+            server.safe_repo_subpath(repo_dir, "../secret.txt")
+        with self.assertRaises(ValueError):
+            server.safe_repo_subpath(repo_dir, ".git/config")
+        with self.assertRaises(ValueError):
+            server.safe_repo_subpath(repo_dir, ".env")
+        with self.assertRaises(ValueError):
+            server.safe_repo_subpath(repo_dir, "config/.env.production")
+
+    def test_write_and_read_repo_file(self):
+        repo_dir = server.safe_workspace_dir("run-2") / "repo"
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        w = server.write_repo_file("run-2", "docs/note.md", "# Hello\n")
+        self.assertEqual(w["status"], "written")
+        r = server.read_repo_file("run-2", "docs/note.md")
+        self.assertEqual(r["content"], "# Hello\n")
+
     def test_runs_command_and_strips_token_env(self):
         os.environ["FORGE_INTERNAL_TOKEN"] = "super-secret-token"
         res = server.run_shell_command("billing-api", "echo hi:$FORGE_INTERNAL_TOKEN")
@@ -29,6 +49,20 @@ class TestSandbox(unittest.TestCase):
         res = server.run_shell_command("billing-api", "sleep 3", timeout_s=1)
         self.assertEqual(res["exit_code"], 124)
         self.assertIn("timed out", res["lines"][0]["text"])
+
+    def test_scrubs_secrets(self):
+        self.assertEqual(server._scrub("fatal: ghp_abc123 failed", "ghp_abc123"), "fatal: [REDACTED] failed")
+
+    def test_exec_in_repo_subdir(self):
+        repo_dir = server.safe_workspace_dir("run-3") / "repo"
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        (repo_dir / "marker.txt").write_text("ok\n", encoding="utf-8")
+        res = server.run_shell_command("run-3", "cat marker.txt", subdir="repo")
+        self.assertEqual(res["exit_code"], 0)
+        self.assertEqual(res["lines"][0]["text"], "ok")
+        self.assertEqual(res["cwd"], "repo")
+        with self.assertRaises(ValueError):
+            server.run_shell_command("run-3", "ls", subdir="../etc")
 
 
 if __name__ == "__main__":

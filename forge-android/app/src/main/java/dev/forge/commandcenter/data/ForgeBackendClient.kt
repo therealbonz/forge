@@ -9,7 +9,8 @@ data class BackendBootstrapState(
     val approvals: List<ApprovalGate>,
     val policies: List<SecurityPolicy>,
     val messages: List<ChatMessage>,
-    val diffNotes: Map<String, List<String>>
+    val diffNotes: Map<String, List<String>>,
+    val diffs: List<DiffFile> = emptyList()
 )
 
 data class ShellExecResult(
@@ -32,7 +33,9 @@ sealed interface BackendEvent {
         val runId: String,
         val message: ChatMessage,
         val pipeline: List<PipelineStep>?,
-        val completed: Boolean
+        val completed: Boolean,
+        val diffs: List<DiffFile> = emptyList(),
+        val approvalGate: ApprovalGate? = null
     ) : BackendEvent
     data class ApprovalResolved(val approvalId: String, val status: ApprovalStatus) : BackendEvent
     data class AgentUpdated(val agentId: String, val status: AgentStatus?, val autoMode: Boolean?) : BackendEvent
@@ -57,7 +60,8 @@ interface ForgeBackendClient {
         workspaceId: String,
         prompt: String,
         via: String,
-        runner: ExecutionRunner
+        runner: ExecutionRunner,
+        repoFullName: String? = null
     ): String? = null
     suspend fun resolveApproval(approvalId: String, approve: Boolean) {}
     suspend fun updateAgent(agentId: String, status: AgentStatus? = null, autoMode: Boolean? = null) {}

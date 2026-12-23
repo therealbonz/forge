@@ -118,13 +118,17 @@ class RemoteForgeBackendClient(
         workspaceId: String,
         prompt: String,
         via: String,
-        runner: ExecutionRunner
+        runner: ExecutionRunner,
+        repoFullName: String?
     ): String? = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("workspace_id", workspaceId)
             .put("prompt", prompt)
             .put("via", via)
             .put("runner", if (runner == ExecutionRunner.LOCAL) "local" else "vps")
+        if (!repoFullName.isNullOrBlank()) {
+            body.put("repo_full_name", repoFullName.trim())
+        }
         val req = requestBuilder("/api/v1/runs")
             .post(body.toString().toRequestBody(JSON_MEDIA))
             .build()
@@ -140,7 +144,12 @@ class RemoteForgeBackendClient(
             .post(body.toString().toRequestBody(JSON_MEDIA))
             .build()
         httpClient.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) error("HTTP ${res.code}")
+            if (!res.isSuccessful) {
+                val err = runCatching {
+                    JSONObject(res.body?.string().orEmpty()).optString("error")
+                }.getOrNull().orEmpty()
+                error(err.ifBlank { "HTTP ${res.code}" })
+            }
         }
     }
 
@@ -364,13 +373,15 @@ class RemoteForgeBackendClient(
                     notesMap[key] = (0 until arr.length()).map { arr.optString(it) }
                 }
             }
+            val diffs = parseDiffFiles(root.optJSONArray("diffs"))
             return BackendBootstrapState(
                 projects = workspaces.ifEmpty { DemoFixtures.projects },
                 agents = agents.ifEmpty { DemoFixtures.initialAgents },
                 approvals = approvals,
                 policies = policies.ifEmpty { DemoFixtures.initialPolicies },
                 messages = messages,
-                diffNotes = notesMap
+                diffNotes = notesMap,
+                diffs = diffs
             )
         }
 
@@ -406,11 +417,15 @@ class RemoteForgeBackendClient(
                             }
                         )
                     } else null
+                    val parsedDiffs = parseDiffFiles(msg.optJSONArray("diffs"))
+                    val parsedGate = msg.optJSONObject("approval_gate")?.let(::parseSingleApproval)
 
                     BackendEvent.MessageUpserted(
                         runId = msg.optString("run_id"),
                         completed = completed,
                         pipeline = msg.optJSONArray("pipeline")?.let(::parsePipeline),
+                        diffs = parsedDiffs,
+                        approvalGate = parsedGate,
                         message = ChatMessage(
                             id = msg.optString("message_id", "orch-${msg.optString("run_id")}"),
                             isUser = false,
@@ -420,7 +435,8 @@ class RemoteForgeBackendClient(
                             badge = msg.optString("badge").takeIf { it.isNotBlank() },
                             badgePositive = msg.optBoolean("badge_positive", true),
                             steps = parseChatSteps(msg.optJSONArray("steps")),
-                            linkAction = link
+                            linkAction = link,
+                            approvalId = msg.optString("approval_id").takeIf { it.isNotBlank() }
                         )
                     )
                 }
@@ -540,21 +556,20 @@ class RemoteForgeBackendClient(
 
         private fun parseApprovals(arr: JSONArray?): List<ApprovalGate> {
             if (arr == null) return emptyList()
-            return (0 until arr.length()).map { i ->
-                val g = arr.getJSONObject(i)
-                ApprovalGate(
-                    id = g.optString("id"),
-                    title = g.optString("title"),
-                    summary = g.optString("summary"),
-                    agentName = g.optString("agentName"),
-                    risk = runCatching { RiskLevel.valueOf(g.optString("risk").uppercase()) }.getOrDefault(RiskLevel.MEDIUM),
-                    status = runCatching { ApprovalStatus.valueOf(g.optString("status").uppercase()) }.getOrDefault(ApprovalStatus.PENDING),
-                    fileCount = g.optInt("fileCount", 1),
-                    checksSummary = g.optString("checksSummary"),
-                    commandPreview = g.optString("commandPreview")
-                )
-            }
+            return (0 until arr.length()).map { i -> parseSingleApproval(arr.getJSONObject(i)) }
         }
+
+        private fun parseSingleApproval(g: JSONObject): ApprovalGate = ApprovalGate(
+            id = g.optString("id"),
+            title = g.optString("title"),
+            summary = g.optString("summary"),
+            agentName = g.optString("agentName"),
+            risk = runCatching { RiskLevel.valueOf(g.optString("risk").uppercase()) }.getOrDefault(RiskLevel.MEDIUM),
+            status = runCatching { ApprovalStatus.valueOf(g.optString("status").uppercase()) }.getOrDefault(ApprovalStatus.PENDING),
+            fileCount = g.optInt("fileCount", 1),
+            checksSummary = g.optString("checksSummary"),
+            commandPreview = g.optString("commandPreview")
+        )
 
         private fun parsePolicies(arr: JSONArray?): List<SecurityPolicy> {
             if (arr == null) return emptyList()
@@ -600,20 +615,9 @@ class RemoteForgeBackendClient(
             )
         }
 
-        fun parseGitHubRepoDetail(rawJson: String): GitHubRepoDetail {
-            val r = JSONObject(rawJson)
-            val filesArr = r.optJSONArray("files") ?: JSONArray()
-            val files = (0 until filesArr.length()).map { i ->
-                val f = filesArr.getJSONObject(i)
-                RepoFileEntry(f.optString("path"), f.optString("size"), f.optString("state"))
-            }
-            val commitsArr = r.optJSONArray("commits") ?: JSONArray()
-            val commits = (0 until commitsArr.length()).map { i ->
-                val c = commitsArr.getJSONObject(i)
-                RepoCommit(c.optString("sha"), c.optString("message"), c.optString("author"), c.optString("timeAgo"))
-            }
-            val diffsArr = r.optJSONArray("diffs") ?: JSONArray()
-            val diffs = (0 until diffsArr.length()).map { i ->
+        private fun parseDiffFiles(diffsArr: JSONArray?): List<DiffFile> {
+            if (diffsArr == null) return emptyList()
+            return (0 until diffsArr.length()).map { i ->
                 val d = diffsArr.getJSONObject(i)
                 val linesArr = d.optJSONArray("lines") ?: JSONArray()
                 val lines = (0 until linesArr.length()).map { li ->
@@ -631,6 +635,21 @@ class RemoteForgeBackendClient(
                     lines = lines
                 )
             }
+        }
+
+        fun parseGitHubRepoDetail(rawJson: String): GitHubRepoDetail {
+            val r = JSONObject(rawJson)
+            val filesArr = r.optJSONArray("files") ?: JSONArray()
+            val files = (0 until filesArr.length()).map { i ->
+                val f = filesArr.getJSONObject(i)
+                RepoFileEntry(f.optString("path"), f.optString("size"), f.optString("state"))
+            }
+            val commitsArr = r.optJSONArray("commits") ?: JSONArray()
+            val commits = (0 until commitsArr.length()).map { i ->
+                val c = commitsArr.getJSONObject(i)
+                RepoCommit(c.optString("sha"), c.optString("message"), c.optString("author"), c.optString("timeAgo"))
+            }
+            val diffs = parseDiffFiles(r.optJSONArray("diffs"))
             return GitHubRepoDetail(
                 repo = RepoInfo(
                     id = r.optString("id"),

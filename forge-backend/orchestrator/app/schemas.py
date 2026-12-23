@@ -14,6 +14,9 @@ class RunRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     via: str = "Typed"
     runner: RunnerType = "vps"
+    repo_full_name: str | None = None
+    base_branch: str | None = None
+    github_token: str | None = None
     callback_url: str | None = None
     callback_token: str | None = None
     require_approval_for_writes: bool = True
@@ -46,6 +49,15 @@ class RunEvent(BaseModel):
     link_review_tab: str | None = None
     timestamp: str | None = None
     model_used: str | None = None
+    repo_full_name: str | None = None
+    branch_name: str | None = None
+    base_branch: str | None = None
+    commit_message: str | None = None
+    diffs: list[dict] | None = None
+    approval_gate: dict | None = None
+    approval_id: str | None = None
+    test_summary: str | None = None
+    security_findings: list[str] | None = None
 
 
 class RunAcceptedResponse(BaseModel):

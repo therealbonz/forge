@@ -82,4 +82,11 @@ class ServicesTest < Minitest::Test
     assert_equal({ lineNumber: "11", type: "ADDED", content: "+new line" }, parsed[2])
     assert_equal({ lineNumber: "12", type: "ADDED", content: "+added line" }, parsed[3])
   end
+
+  def test_sandbox_client_git_push_requires_token
+    client = SandboxClient.new(base_url: "http://127.0.0.1:9", internal_token: "t")
+    assert_raises(RuntimeError) do
+      client.git_push(workspace_id: "run-1", branch_name: "forge/run-1", commit_message: "msg", github_token: "")
+    end
+  end
 end

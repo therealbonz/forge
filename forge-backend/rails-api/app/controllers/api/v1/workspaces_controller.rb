@@ -15,16 +15,18 @@ module Api
           end
 
         workspaces = Workspace.all.map { |w| serialize_workspace(w, gh_repos) }
+        latest_diff_run = AgentRun.where("jsonb_array_length(diffs) > 0").order(updated_at: :desc).first
 
         render json: {
           github_configured: gh.active?,
           github_authenticated: gh.token_configured?,
           workspaces: workspaces,
           agents: AgentProfile.order(:id).map { |a| serialize_agent(a) },
-          approvals: ApprovalGate.order(:id).map { |g| serialize_approval(g) },
+          approvals: ApprovalGate.order(created_at: :desc).map { |g| serialize_approval(g) },
           policies: SecurityPolicy.order(:id).map { |p| serialize_policy(p) },
           messages: ChatMessage.order(:created_at).map { |m| serialize_message(m) },
-          diff_notes: DiffNote.order(:created_at).group_by(&:file_id).transform_values { |rows| rows.map(&:body) }
+          diff_notes: DiffNote.order(:created_at).group_by(&:file_id).transform_values { |rows| rows.map(&:body) },
+          diffs: latest_diff_run ? latest_diff_run.diffs : []
         }
       end
 
@@ -52,10 +54,12 @@ module Api
       end
 
       def serialize_approval(g)
+        pr_url = g.meta.is_a?(Hash) ? g.meta["pr_url"] : nil
+        checks = pr_url.present? ? "#{g.checks_summary} · PR: #{pr_url}" : g.checks_summary
         {
           id: g.id, workspaceId: g.workspace_id, title: g.title, summary: g.summary,
           agentName: g.agent_name, risk: g.risk.upcase, status: g.status.upcase,
-          fileCount: g.file_count, checksSummary: g.checks_summary, commandPreview: g.command_preview
+          fileCount: g.file_count, checksSummary: checks, commandPreview: g.command_preview
         }
       end
 

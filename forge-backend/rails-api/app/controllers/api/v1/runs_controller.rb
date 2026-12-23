@@ -10,12 +10,18 @@ module Api
         runner = params[:runner].to_s == "local" ? "local" : "vps"
         now_label = Time.current.strftime("%H:%M")
 
+        raw_repo = params[:repo_full_name].to_s.strip
+        repo_full_name = raw_repo.match?(%r{\A[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+\z}) ? raw_repo : nil
+        base_branch = params[:base_branch].to_s.strip.presence
+
         run = AgentRun.create!(
           id: "run-#{SecureRandom.hex(6)}",
           workspace: workspace,
           prompt: prompt,
           via: via,
           runner: runner,
+          repo_full_name: repo_full_name,
+          base_branch: base_branch,
           status: "queued",
           pipeline: [
             { id: "pm", label: "PM", status: "running" },

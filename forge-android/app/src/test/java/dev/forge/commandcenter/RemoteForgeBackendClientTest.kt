@@ -131,4 +131,47 @@ class RemoteForgeBackendClientTest {
         assertEquals("c2244a6", detail.repo.commits.first().sha)
         assertEquals("+hello", detail.diffs.first().lines.first().content)
     }
+
+    @Test
+    fun parsesRunCompletedWithDiffsAndApprovalGate() {
+        val frame = """
+            {
+              "message": {
+                "event": "run_completed",
+                "run_id": "run-99",
+                "message_id": "orch-run-99",
+                "sender_label": "Coding Agent",
+                "text": "Added FORGE_AGENT.md",
+                "badge": "PR gate ready",
+                "badge_positive": true,
+                "timestamp": "22:30",
+                "approval_id": "apr-run-99",
+                "diffs": [{
+                  "id": "FORGE_AGENT.md",
+                  "path": "FORGE_AGENT.md",
+                  "additions": 1,
+                  "deletions": 0,
+                  "lines": [{"lineNumber":"1","type":"ADDED","content":"+# Forge"}]
+                }],
+                "approval_gate": {
+                  "id": "apr-run-99",
+                  "title": "Push & open PR: Add note",
+                  "summary": "Added FORGE_AGENT.md",
+                  "agentName": "Coding Agent",
+                  "risk": "MEDIUM",
+                  "status": "PENDING",
+                  "fileCount": 1,
+                  "checksSummary": "Passed · Security clean",
+                  "commandPreview": "git push origin forge/run-99"
+                }
+              }
+            }
+        """.trimIndent()
+
+        val ev = RemoteForgeBackendClient.parseActionCableEvent(frame) as BackendEvent.MessageUpserted
+        assertEquals(1, ev.diffs.size)
+        assertEquals("FORGE_AGENT.md", ev.diffs.first().path)
+        assertEquals("apr-run-99", ev.approvalGate?.id)
+        assertEquals("apr-run-99", ev.message.approvalId)
+    }
 }
