@@ -5,6 +5,7 @@ local.properties
 
 # Android / Gradle build outputs
 forge-android/.gradle/
+forge-android/.kotlin/
 forge-android/**/build/
 forge-android/.idea/
 forge-android/*.iml
