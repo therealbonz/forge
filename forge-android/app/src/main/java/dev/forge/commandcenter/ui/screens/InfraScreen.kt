@@ -151,6 +151,11 @@ fun InfraScreen(
                     ) {
                         Text(if (state.connectionStatus == ConnectionStatus.CONNECTED) "Reconnect & Sync" else "Connect & Sync")
                     }
+                    Text(
+                        text = "URL & token saved encrypted on device (Keystore + DataStore)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

@@ -12,6 +12,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.forge.commandcenter.data.NavTab
@@ -24,12 +26,46 @@ import dev.forge.commandcenter.ui.screens.CommandScreen
 import dev.forge.commandcenter.ui.screens.InfraScreen
 import dev.forge.commandcenter.ui.screens.ReviewScreen
 import dev.forge.commandcenter.ui.screens.TerminalScreen
+import dev.forge.commandcenter.ui.security.BiometricAuth
 import dev.forge.commandcenter.ui.state.ForgeViewModel
 
 @Composable
 fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val activity = LocalContext.current as? FragmentActivity
+
+    fun approveWithOptionalBiometric(approvalId: String) {
+        val gate = state.approvals.firstOrNull { it.id == approvalId }
+        val needsBio = viewModel.isBiometricRequiredForApproval(approvalId)
+        if (!needsBio || activity == null) {
+            viewModel.resolveApproval(approvalId, approve = true)
+            return
+        }
+        BiometricAuth.authenticate(
+            activity = activity,
+            title = "Approve High-Risk Gate",
+            subtitle = gate?.title ?: "Confirm action with biometrics",
+            onSuccess = { viewModel.resolveApproval(approvalId, approve = true) },
+            onError = { err -> viewModel.showNotice("Approval locked: $err") }
+        )
+    }
+
+    fun confirmShellWithOptionalBiometric() {
+        val cmd = state.pendingShellGuard ?: return
+        val needsBio = viewModel.isBiometricRequiredForShell()
+        if (!needsBio || activity == null) {
+            viewModel.confirmGuardedCommand()
+            return
+        }
+        BiometricAuth.authenticate(
+            activity = activity,
+            title = "Allow Destructive Command",
+            subtitle = cmd,
+            onSuccess = { viewModel.confirmGuardedCommand() },
+            onError = { err -> viewModel.showNotice("Command locked: $err") }
+        )
+    }
 
     LaunchedEffect(state.snackbarMessage) {
         val message = state.snackbarMessage ?: return@LaunchedEffect
@@ -72,7 +108,7 @@ fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
                     onSendCommand = viewModel::sendCommand,
                     onOpenVoice = { viewModel.setVoiceSheetVisible(true) },
                     onLinkClick = viewModel::handleChatLink,
-                    onApproveGate = { id -> viewModel.resolveApproval(id, approve = true) },
+                    onApproveGate = ::approveWithOptionalBiometric,
                     onInspectDiff = viewModel::openDiffs
                 )
 
@@ -88,8 +124,12 @@ fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
 
                 NavTab.REVIEW -> ReviewScreen(
                     state = state,
+                    biometricPolicyEnabled = viewModel.isBiometricRequiredForShell(),
                     onSelectReviewTab = viewModel::setReviewTab,
-                    onResolveApproval = viewModel::resolveApproval,
+                    onResolveApproval = { id, approve ->
+                        if (approve) approveWithOptionalBiometric(id)
+                        else viewModel.resolveApproval(id, approve = false)
+                    },
                     onSelectDiffFile = viewModel::selectDiffFile,
                     onAddReviewNote = viewModel::addDiffReviewNote,
                     onSelectRepo = viewModel::selectRepo
@@ -97,9 +137,10 @@ fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
 
                 NavTab.SHELL -> TerminalScreen(
                     state = state,
+                    biometricPolicyEnabled = viewModel.isBiometricRequiredForShell(),
                     onSelectHost = viewModel::setTerminalHost,
                     onRunCommand = viewModel::runShellCommand,
-                    onConfirmGuard = viewModel::confirmGuardedCommand,
+                    onConfirmGuard = ::confirmShellWithOptionalBiometric,
                     onCancelGuard = viewModel::cancelGuardedCommand
                 )
 

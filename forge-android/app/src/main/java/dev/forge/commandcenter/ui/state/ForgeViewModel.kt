@@ -1,6 +1,8 @@
 package dev.forge.commandcenter.ui.state
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.forge.commandcenter.data.AgentFilter
 import dev.forge.commandcenter.data.AgentStatus
@@ -11,16 +13,21 @@ import dev.forge.commandcenter.data.ChatLinkAction
 import dev.forge.commandcenter.data.ChatMessage
 import dev.forge.commandcenter.data.ChatStep
 import dev.forge.commandcenter.data.CommandGuard
+import dev.forge.commandcenter.data.ConnectionSettings
+import dev.forge.commandcenter.data.ConnectionSettingsStore
 import dev.forge.commandcenter.data.ConnectionStatus
+import dev.forge.commandcenter.data.DataStoreConnectionSettingsStore
 import dev.forge.commandcenter.data.DemoFixtures
 import dev.forge.commandcenter.data.DemoForgeBackendClient
 import dev.forge.commandcenter.data.ExecutionRunner
 import dev.forge.commandcenter.data.ForgeBackendClient
 import dev.forge.commandcenter.data.ForgeUiState
 import dev.forge.commandcenter.data.NavTab
+import dev.forge.commandcenter.data.NoOpConnectionSettingsStore
 import dev.forge.commandcenter.data.PipelineStep
 import dev.forge.commandcenter.data.RemoteForgeBackendClient
 import dev.forge.commandcenter.data.ReviewTab
+import dev.forge.commandcenter.data.RiskLevel
 import dev.forge.commandcenter.data.StepStatus
 import dev.forge.commandcenter.data.TerminalHost
 import dev.forge.commandcenter.data.TerminalLine
@@ -38,7 +45,8 @@ import java.util.Locale
 
 class ForgeViewModel(
     private val demoClient: ForgeBackendClient = DemoForgeBackendClient(),
-    private val remoteClient: ForgeBackendClient = RemoteForgeBackendClient()
+    private val remoteClient: ForgeBackendClient = RemoteForgeBackendClient(),
+    private val settingsStore: ConnectionSettingsStore = NoOpConnectionSettingsStore()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ForgeUiState())
@@ -50,6 +58,38 @@ class ForgeViewModel(
 
     private val activeClient: ForgeBackendClient
         get() = if (_uiState.value.backendMode == BackendMode.REMOTE) remoteClient else demoClient
+
+    init {
+        viewModelScope.launch {
+            val saved = settingsStore.load() ?: return@launch
+            _uiState.update { state ->
+                state.copy(
+                    backendMode = saved.backendMode,
+                    backendUrl = saved.backendUrl.ifBlank { state.backendUrl },
+                    apiToken = saved.apiToken.ifBlank { state.apiToken },
+                    runner = saved.runner,
+                    terminalHost = if (saved.runner == ExecutionRunner.LOCAL) TerminalHost.LOCAL else TerminalHost.SANDBOX,
+                    latencyMs = saved.runner.defaultLatencyMs
+                )
+            }
+            if (saved.backendMode == BackendMode.REMOTE && saved.backendUrl.isNotBlank()) {
+                connectRemoteBackend()
+            }
+        }
+    }
+
+    private fun persistSettings() {
+        val state = _uiState.value
+        val snapshot = ConnectionSettings(
+            backendMode = state.backendMode,
+            backendUrl = state.backendUrl.trim(),
+            apiToken = state.apiToken.trim(),
+            runner = state.runner
+        )
+        viewModelScope.launch {
+            runCatching { settingsStore.save(snapshot) }
+        }
+    }
 
     override fun onCleared() {
         eventCollectorJob?.cancel()
@@ -76,6 +116,7 @@ class ForgeViewModel(
                     snackbarMessage = "Switched to Demo Offline mode"
                 )
             }
+            persistSettings()
         } else {
             _uiState.update { it.copy(backendMode = BackendMode.REMOTE) }
             connectRemoteBackend()
@@ -91,6 +132,7 @@ class ForgeViewModel(
             return
         }
 
+        persistSettings()
         eventCollectorJob?.cancel()
         eventCollectorJob = viewModelScope.launch {
             remoteClient.events.collect(::handleBackendEvent)
@@ -279,6 +321,7 @@ class ForgeViewModel(
                 snackbarMessage = "Runner switched to ${runner.displayLabel}"
             )
         }
+        persistSettings()
     }
 
     fun pingActiveRunner() {
@@ -663,6 +706,21 @@ class ForgeViewModel(
         }
     }
 
+    fun isBiometricRequiredForApproval(approvalId: String): Boolean {
+        val state = _uiState.value
+        val policyOn = state.policies.firstOrNull { it.id == "biometric" }?.enabled ?: true
+        if (!policyOn) return false
+        return state.approvals.firstOrNull { it.id == approvalId }?.risk == RiskLevel.HIGH
+    }
+
+    fun isBiometricRequiredForShell(): Boolean {
+        return _uiState.value.policies.firstOrNull { it.id == "biometric" }?.enabled ?: true
+    }
+
+    fun showNotice(message: String) {
+        _uiState.update { it.copy(snackbarMessage = message) }
+    }
+
     fun resetDemo() {
         eventCollectorJob?.cancel()
         remoteClient.disconnect()
@@ -676,4 +734,20 @@ class ForgeViewModel(
 
     private fun currentClock(): String =
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+
+    companion object {
+        fun factory(context: Context): ViewModelProvider.Factory {
+            val appContext = context.applicationContext
+            return object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return ForgeViewModel(
+                        demoClient = DemoForgeBackendClient(),
+                        remoteClient = RemoteForgeBackendClient(),
+                        settingsStore = DataStoreConnectionSettingsStore(appContext)
+                    ) as T
+                }
+            }
+        }
+    }
 }

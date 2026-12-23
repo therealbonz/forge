@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -60,6 +61,7 @@ import dev.forge.commandcenter.ui.theme.LocalForgeColors
 @Composable
 fun ReviewScreen(
     state: ForgeUiState,
+    biometricPolicyEnabled: Boolean = true,
     onSelectReviewTab: (ReviewTab) -> Unit,
     onResolveApproval: (String, Boolean) -> Unit,
     onSelectDiffFile: (String) -> Unit,
@@ -123,6 +125,7 @@ fun ReviewScreen(
                     items(state.approvals, key = { it.id }) { gate ->
                         ApprovalGateCard(
                             gate = gate,
+                            requiresBiometric = biometricPolicyEnabled && gate.risk == RiskLevel.HIGH,
                             onApprove = { onResolveApproval(gate.id, true) },
                             onReject = { onResolveApproval(gate.id, false) }
                         )
@@ -267,6 +270,7 @@ fun ReviewScreen(
 @Composable
 private fun ApprovalGateCard(
     gate: ApprovalGate,
+    requiresBiometric: Boolean,
     onApprove: () -> Unit,
     onReject: () -> Unit
 ) {
@@ -326,6 +330,10 @@ private fun ApprovalGateCard(
         if (gate.status == ApprovalStatus.PENDING) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onApprove, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                    if (requiresBiometric) {
+                        Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Text("Approve")
                 }
                 OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {

@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +59,7 @@ import dev.forge.commandcenter.ui.theme.LocalForgeColors
 @Composable
 fun TerminalScreen(
     state: ForgeUiState,
+    biometricPolicyEnabled: Boolean = true,
     onSelectHost: (TerminalHost) -> Unit,
     onRunCommand: (String) -> Unit,
     onConfirmGuard: () -> Unit,
@@ -244,6 +246,7 @@ fun TerminalScreen(
     state.pendingShellGuard?.let { guardedCmd ->
         SafetyGateSheet(
             command = guardedCmd,
+            requiresBiometric = biometricPolicyEnabled,
             onAllow = onConfirmGuard,
             onBlock = onCancelGuard
         )
@@ -254,6 +257,7 @@ fun TerminalScreen(
 @Composable
 private fun SafetyGateSheet(
     command: String,
+    requiresBiometric: Boolean,
     onAllow: () -> Unit,
     onBlock: () -> Unit
 ) {
@@ -297,6 +301,10 @@ private fun SafetyGateSheet(
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp)
                 ) {
+                    if (requiresBiometric) {
+                        Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Text("Allow Once", fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(

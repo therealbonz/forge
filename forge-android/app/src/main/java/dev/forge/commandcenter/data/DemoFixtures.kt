@@ -245,7 +245,7 @@ object DemoFixtures {
             title = "Run migration & open PR #42",
             summary = "Adds unique index on webhook_events.event_id and opens draft PR from feat/stripe-webhooks.",
             agentName = "Coding Agent",
-            risk = RiskLevel.MEDIUM,
+            risk = RiskLevel.HIGH,
             fileCount = 3,
             checksSummary = "14/14 RSpec · Security passed",
             commandPreview = "rails db:migrate && gh pr create --draft"
@@ -336,6 +336,7 @@ object DemoFixtures {
     )
 
     val initialPolicies = listOf(
+        SecurityPolicy("biometric", "Biometric lock for risky actions", "Require fingerprint/face before high-risk approvals & destructive shell", true),
         SecurityPolicy("push", "Approve git push & PR merge", "Block agents from pushing to remote without sign-off", true),
         SecurityPolicy("db", "Approve DB migrations & rm", "Intercept destructive SQL & shell commands", true),
         SecurityPolicy("prod", "Approve production deploys", "Require explicit tap or biometric for VPS deploy", true),
