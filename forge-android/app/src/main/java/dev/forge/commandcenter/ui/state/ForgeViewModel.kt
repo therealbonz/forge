@@ -552,6 +552,27 @@ class ForgeViewModel(
 
     fun selectRepo(repoId: String?) {
         _uiState.update { it.copy(selectedRepoId = repoId) }
+        if (repoId == null || !repoId.contains("/") || _uiState.value.backendMode != BackendMode.REMOTE) return
+
+        viewModelScope.launch {
+            val detail = runCatching { remoteClient.fetchGitHubRepoDetail(repoId) }.getOrNull() ?: return@launch
+            _uiState.update { state ->
+                val updatedProjects = state.projects.map { proj ->
+                    proj.copy(
+                        repos = proj.repos.map { existing ->
+                            if (existing.id == repoId) detail.repo else existing
+                        }
+                    )
+                }
+                val nextDiffs = if (detail.diffs.isNotEmpty()) detail.diffs else state.diffFiles
+                state.copy(
+                    projects = updatedProjects,
+                    diffFiles = nextDiffs,
+                    activeDiffFileId = nextDiffs.first().id,
+                    snackbarMessage = "Synced ${detail.repo.fullName} (${detail.diffs.size} diff files)"
+                )
+            }
+        }
     }
 
     fun resolveApproval(approvalId: String, approve: Boolean) {

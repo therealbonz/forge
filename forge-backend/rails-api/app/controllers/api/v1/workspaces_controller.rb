@@ -2,8 +2,24 @@ module Api
   module V1
     class WorkspacesController < ApplicationController
       def state
+        gh = GithubClient.new
+        gh_repos =
+          if gh.active?
+            begin
+              gh.list_repos(limit: 12)
+            rescue StandardError
+              []
+            end
+          else
+            []
+          end
+
+        workspaces = Workspace.all.map { |w| serialize_workspace(w, gh_repos) }
+
         render json: {
-          workspaces: Workspace.all.map { |w| serialize_workspace(w) },
+          github_configured: gh.active?,
+          github_authenticated: gh.token_configured?,
+          workspaces: workspaces,
           agents: AgentProfile.order(:id).map { |a| serialize_agent(a) },
           approvals: ApprovalGate.order(:id).map { |g| serialize_approval(g) },
           policies: SecurityPolicy.order(:id).map { |p| serialize_policy(p) },
@@ -14,8 +30,17 @@ module Api
 
       private
 
-      def serialize_workspace(w)
-        { id: w.id, org: w.org, name: w.name, stack: w.stack, branch: w.branch, ciStatus: w.ci_status, repos: w.repos }
+      def serialize_workspace(w, gh_repos)
+        repos = gh_repos.any? && w.id == "billing-api" ? gh_repos : w.repos
+        {
+          id: w.id,
+          org: w.org,
+          name: w.name,
+          stack: gh_repos.any? && w.id == "billing-api" ? "GitHub Live · #{gh_repos.length} repos" : w.stack,
+          branch: w.branch,
+          ciStatus: w.ci_status,
+          repos: repos
+        }
       end
 
       def serialize_agent(a)

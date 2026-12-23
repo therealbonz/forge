@@ -1,7 +1,14 @@
 class ShellExecutor
-  def self.execute(command:, runner:, workspace_branch:, allow_guarded: false)
+  def self.execute(
+    command:,
+    runner:,
+    workspace_branch:,
+    workspace_id: "default",
+    allow_guarded: false,
+    sandbox_client: SandboxClient.new
+  )
     trimmed = command.to_s.strip
-    return { blocked: false, lines: [] } if trimmed.empty?
+    return { blocked: false, lines: [], real: false } if trimmed.empty?
 
     if CommandGuard.requires_approval?(trimmed) && !allow_guarded
       return {
@@ -11,9 +18,22 @@ class ShellExecutor
       }
     end
 
+    if sandbox_client&.configured?
+      begin
+        return sandbox_client.exec(workspace_id: workspace_id, command: trimmed)
+      rescue StandardError => e
+        return {
+          blocked: false,
+          real: true,
+          lines: [{ kind: "ERROR", text: "Sandbox unavailable: #{e.message}" }]
+        }
+      end
+    end
+
     if allow_guarded && CommandGuard.requires_approval?(trimmed)
       return {
         blocked: false,
+        real: false,
         lines: [
           { kind: "WARNING", text: "[guard] Explicitly approved once — sandbox dry-run complete." }
         ]
@@ -47,6 +67,6 @@ class ShellExecutor
         [{ kind: "META", text: "Sandbox dry-run for \"#{trimmed}\" on #{runner.upcase}" }]
       end
 
-    { blocked: false, lines: lines }
+    { blocked: false, real: false, lines: lines }
   end
 end

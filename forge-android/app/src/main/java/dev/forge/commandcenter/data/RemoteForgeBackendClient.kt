@@ -88,6 +88,19 @@ class RemoteForgeBackendClient(
         }
     }
 
+    override suspend fun fetchGitHubRepoDetail(fullName: String): GitHubRepoDetail? = withContext(Dispatchers.IO) {
+        val parts = fullName.split("/", limit = 2)
+        if (parts.size != 2) return@withContext null
+        val owner = URLEncoder.encode(parts[0], "UTF-8")
+        val repo = URLEncoder.encode(parts[1], "UTF-8")
+        val req = requestBuilder("/api/v1/github/repos/$owner/$repo").get().build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@withContext null
+            val body = res.body?.string() ?: return@withContext null
+            parseGitHubRepoDetail(body)
+        }
+    }
+
     override suspend fun pingRunner(runner: ExecutionRunner): Int = withContext(Dispatchers.IO) {
         val key = if (runner == ExecutionRunner.LOCAL) "local" else "vps"
         val started = System.nanoTime()
@@ -198,7 +211,11 @@ class RemoteForgeBackendClient(
                     add(TerminalLine(kind, obj.optString("text")))
                 }
             }
-            ShellExecResult(blocked = false, lines = lines)
+            ShellExecResult(
+                blocked = false,
+                real = json.optBoolean("real", false),
+                lines = lines
+            )
         }
     }
 
@@ -471,6 +488,51 @@ class RemoteForgeBackendClient(
                 steps = parseChatSteps(m.optJSONArray("steps")),
                 linkAction = link,
                 approvalId = m.optString("approvalId").takeIf { it.isNotBlank() }
+            )
+        }
+
+        fun parseGitHubRepoDetail(rawJson: String): GitHubRepoDetail {
+            val r = JSONObject(rawJson)
+            val filesArr = r.optJSONArray("files") ?: JSONArray()
+            val files = (0 until filesArr.length()).map { i ->
+                val f = filesArr.getJSONObject(i)
+                RepoFileEntry(f.optString("path"), f.optString("size"), f.optString("state"))
+            }
+            val commitsArr = r.optJSONArray("commits") ?: JSONArray()
+            val commits = (0 until commitsArr.length()).map { i ->
+                val c = commitsArr.getJSONObject(i)
+                RepoCommit(c.optString("sha"), c.optString("message"), c.optString("author"), c.optString("timeAgo"))
+            }
+            val diffsArr = r.optJSONArray("diffs") ?: JSONArray()
+            val diffs = (0 until diffsArr.length()).map { i ->
+                val d = diffsArr.getJSONObject(i)
+                val linesArr = d.optJSONArray("lines") ?: JSONArray()
+                val lines = (0 until linesArr.length()).map { li ->
+                    val ln = linesArr.getJSONObject(li)
+                    val type = runCatching {
+                        DiffLineType.valueOf(ln.optString("type", "CONTEXT").uppercase())
+                    }.getOrDefault(DiffLineType.CONTEXT)
+                    DiffLine(ln.optString("lineNumber"), type, ln.optString("content"))
+                }
+                DiffFile(
+                    id = d.optString("id"),
+                    path = d.optString("path"),
+                    additions = d.optInt("additions", 0),
+                    deletions = d.optInt("deletions", 0),
+                    lines = lines
+                )
+            }
+            return GitHubRepoDetail(
+                repo = RepoInfo(
+                    id = r.optString("id"),
+                    fullName = r.optString("fullName"),
+                    branch = r.optString("branch"),
+                    updatedAgo = r.optString("updatedAgo"),
+                    ciPassing = r.optBoolean("ciPassing", true),
+                    files = files,
+                    commits = commits
+                ),
+                diffs = diffs
             )
         }
 

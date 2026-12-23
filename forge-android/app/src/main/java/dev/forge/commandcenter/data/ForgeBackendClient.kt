@@ -15,7 +15,13 @@ data class BackendBootstrapState(
 data class ShellExecResult(
     val blocked: Boolean,
     val reason: String? = null,
+    val real: Boolean = false,
     val lines: List<TerminalLine> = emptyList()
+)
+
+data class GitHubRepoDetail(
+    val repo: RepoInfo,
+    val diffs: List<DiffFile>
 )
 
 sealed interface BackendEvent {
@@ -45,6 +51,7 @@ interface ForgeBackendClient {
     suspend fun connect(baseUrl: String, token: String, workspaceId: String) {}
     fun disconnect() {}
     suspend fun fetchState(): BackendBootstrapState? = null
+    suspend fun fetchGitHubRepoDetail(fullName: String): GitHubRepoDetail? = null
     suspend fun pingRunner(runner: ExecutionRunner): Int
     suspend fun startRun(
         workspaceId: String,

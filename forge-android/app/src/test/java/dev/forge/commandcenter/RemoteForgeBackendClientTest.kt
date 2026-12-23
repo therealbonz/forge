@@ -99,4 +99,32 @@ class RemoteForgeBackendClientTest {
         assertEquals("apr-9", state.approvals.first().id)
         assertEquals(listOf("Looks good"), state.diffNotes["webhooks_controller.rb"])
     }
+
+    @Test
+    fun parsesGitHubRepoDetailJson() {
+        val raw = """
+            {
+              "id": "therealbonz/forge",
+              "fullName": "therealbonz/forge",
+              "branch": "main",
+              "updatedAgo": "2026-12-23",
+              "ciPassing": true,
+              "files": [{"path":"README.md","size":"1.2 KB","state":"clean"}],
+              "commits": [{"sha":"c2244a6","message":"Add biometrics","author":"Forge","timeAgo":"2026-12-23"}],
+              "diffs": [{
+                "id": "README.md",
+                "path": "README.md",
+                "additions": 2,
+                "deletions": 1,
+                "lines": [{"lineNumber":"1","type":"ADDED","content":"+hello"}]
+              }]
+            }
+        """.trimIndent()
+
+        val detail = RemoteForgeBackendClient.parseGitHubRepoDetail(raw)
+        assertEquals("therealbonz/forge", detail.repo.fullName)
+        assertEquals(1, detail.repo.files.size)
+        assertEquals("c2244a6", detail.repo.commits.first().sha)
+        assertEquals("+hello", detail.diffs.first().lines.first().content)
+    }
 }

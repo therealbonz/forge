@@ -183,7 +183,7 @@ fun TerminalScreen(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf("git status", "docker ps", "rspec", "ollama list", "git push --force", "clear").forEach { cmd ->
+            listOf("whoami", "ls -la", "uname -a", "git status", "git push --force", "clear").forEach { cmd ->
                 val risky = cmd.contains("--force")
                 Box(
                     modifier = Modifier

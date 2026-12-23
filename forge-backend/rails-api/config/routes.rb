@@ -19,6 +19,11 @@ Rails.application.routes.draw do
       post "diffs/:file_id/notes", to: "reviews#create_note"
       post "shell/exec", to: "shell#exec"
 
+      get "github/status", to: "github#status"
+      get "github/repos", to: "github#repos"
+      get "github/repos/:owner/:repo", to: "github#show_repo", constraints: { repo: /[^\/]+/ }
+      post "github/repos/:owner/:repo/pulls", to: "github#create_pr", constraints: { repo: /[^\/]+/ }
+
       namespace :internal do
         post "runs/:run_id/events", to: "orchestrator_events#create"
       end
