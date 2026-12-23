@@ -210,8 +210,38 @@ enum class ConnectionStatus(val label: String) {
     ERROR("Error")
 }
 
+enum class ShellSubTab(val label: String) {
+    TERMINAL("Terminal"),
+    FTP("FTP")
+}
+
+data class FtpConfig(
+    val host: String = "",
+    val port: String = "21",
+    val username: String = "",
+    val password: String = "",
+    val useTls: Boolean = false
+)
+
+data class FtpEntry(
+    val name: String,
+    val path: String,
+    val isDir: Boolean,
+    val size: Long,
+    val modified: String
+)
+
+data class FtpFilePreview(
+    val path: String,
+    val size: Long,
+    val isBinary: Boolean,
+    val truncated: Boolean,
+    val content: String
+)
+
 data class ForgeUiState(
     val currentTab: NavTab = NavTab.COMMAND,
+    val shellSubTab: ShellSubTab = ShellSubTab.TERMINAL,
     val backendMode: BackendMode = BackendMode.DEMO,
     val connectionStatus: ConnectionStatus = ConnectionStatus.OFFLINE,
     val backendUrl: String = "http://10.0.2.2:3000",
@@ -235,6 +265,13 @@ data class ForgeUiState(
     val terminalHost: TerminalHost = TerminalHost.SANDBOX,
     val terminalLines: List<TerminalLine> = DemoFixtures.initialTerminalLines,
     val pendingShellGuard: String? = null,
+    val ftpConfig: FtpConfig = FtpConfig(),
+    val ftpConnected: Boolean = false,
+    val ftpLoading: Boolean = false,
+    val ftpPath: String = "/",
+    val ftpEntries: List<FtpEntry> = emptyList(),
+    val ftpError: String? = null,
+    val ftpPreview: FtpFilePreview? = null,
     val policies: List<SecurityPolicy> = DemoFixtures.initialPolicies,
     val voiceSheetVisible: Boolean = false,
     val draftCommand: String = "",

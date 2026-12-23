@@ -219,6 +219,115 @@ class RemoteForgeBackendClient(
         }
     }
 
+    override suspend fun ftpList(config: FtpConfig, path: String): List<FtpEntry> = withContext(Dispatchers.IO) {
+        val body = ftpBaseBody(config).put("path", path)
+        val req = requestBuilder("/api/v1/ftp/list")
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        httpClient.newCall(req).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            val json = JSONObject(raw.ifBlank { "{}" })
+            if (!res.isSuccessful) error(json.optString("error", "HTTP ${res.code}"))
+            val arr = json.optJSONArray("entries") ?: JSONArray()
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                FtpEntry(
+                    name = obj.optString("name"),
+                    path = obj.optString("path"),
+                    isDir = obj.optBoolean("isDir", false),
+                    size = obj.optLong("size", 0L),
+                    modified = obj.optString("modified")
+                )
+            }
+        }
+    }
+
+    override suspend fun ftpRead(config: FtpConfig, path: String): FtpFilePreview = withContext(Dispatchers.IO) {
+        val body = ftpBaseBody(config).put("path", path)
+        val req = requestBuilder("/api/v1/ftp/read")
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        httpClient.newCall(req).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            val json = JSONObject(raw.ifBlank { "{}" })
+            if (!res.isSuccessful) error(json.optString("error", "HTTP ${res.code}"))
+            FtpFilePreview(
+                path = json.optString("path", path),
+                size = json.optLong("size", 0L),
+                isBinary = json.optBoolean("isBinary", false),
+                truncated = json.optBoolean("truncated", false),
+                content = json.optString("content")
+            )
+        }
+    }
+
+    override suspend fun ftpUpload(
+        config: FtpConfig,
+        path: String,
+        content: String?,
+        contentBase64: String?
+    ): Unit = withContext(Dispatchers.IO) {
+        val body = ftpBaseBody(config).put("path", path)
+        if (contentBase64 != null) body.put("content_base64", contentBase64)
+        else body.put("content", content.orEmpty())
+        val req = requestBuilder("/api/v1/ftp/upload")
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) {
+                val json = JSONObject(res.body?.string().orEmpty().ifBlank { "{}" })
+                error(json.optString("error", "HTTP ${res.code}"))
+            }
+        }
+    }
+
+    override suspend fun ftpMkdir(config: FtpConfig, path: String): Unit = withContext(Dispatchers.IO) {
+        val body = ftpBaseBody(config).put("path", path)
+        val req = requestBuilder("/api/v1/ftp/mkdir")
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) {
+                val json = JSONObject(res.body?.string().orEmpty().ifBlank { "{}" })
+                error(json.optString("error", "HTTP ${res.code}"))
+            }
+        }
+    }
+
+    override suspend fun ftpDelete(config: FtpConfig, path: String, isDir: Boolean): Unit = withContext(Dispatchers.IO) {
+        val body = ftpBaseBody(config).put("path", path).put("is_dir", isDir)
+        val req = requestBuilder("/api/v1/ftp/delete")
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) {
+                val json = JSONObject(res.body?.string().orEmpty().ifBlank { "{}" })
+                error(json.optString("error", "HTTP ${res.code}"))
+            }
+        }
+    }
+
+    override suspend fun ftpRename(config: FtpConfig, from: String, to: String): Unit = withContext(Dispatchers.IO) {
+        val body = ftpBaseBody(config).put("from", from).put("to", to)
+        val req = requestBuilder("/api/v1/ftp/rename")
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) {
+                val json = JSONObject(res.body?.string().orEmpty().ifBlank { "{}" })
+                error(json.optString("error", "HTTP ${res.code}"))
+            }
+        }
+    }
+
+    private fun ftpBaseBody(config: FtpConfig): JSONObject =
+        JSONObject()
+            .put("host", config.host.trim())
+            .put("port", config.port.toIntOrNull() ?: 21)
+            .put("username", config.username.trim().ifBlank { "anonymous" })
+            .put("password", config.password)
+            .put("use_tls", config.useTls)
+
     private fun requestBuilder(path: String): Request.Builder {
         val builder = Request.Builder().url("$baseUrl$path")
         if (apiToken.isNotBlank()) {
@@ -233,8 +342,8 @@ class RemoteForgeBackendClient(
         fun toCableUrl(httpBaseUrl: String, token: String): String {
             val clean = httpBaseUrl.trim().trimEnd('/')
             val wsBase = when {
-                clean.startsWith("https://") -> "wss://" + clean.removePrefix("https://")
-                clean.startsWith("http://") -> "ws://" + clean.removePrefix("http://")
+                clean.startsWith("https://", ignoreCase = true) -> "wss://" + clean.substring(8)
+                clean.startsWith("http://", ignoreCase = true) -> "ws://" + clean.substring(7)
                 else -> "ws://$clean"
             }
             val encodedToken = URLEncoder.encode(token, "UTF-8")

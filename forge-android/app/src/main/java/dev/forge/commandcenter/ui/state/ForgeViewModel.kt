@@ -22,12 +22,15 @@ import dev.forge.commandcenter.data.DemoForgeBackendClient
 import dev.forge.commandcenter.data.ExecutionRunner
 import dev.forge.commandcenter.data.ForgeBackendClient
 import dev.forge.commandcenter.data.ForgeUiState
+import dev.forge.commandcenter.data.FtpConfig
+import dev.forge.commandcenter.data.FtpEntry
 import dev.forge.commandcenter.data.NavTab
 import dev.forge.commandcenter.data.NoOpConnectionSettingsStore
 import dev.forge.commandcenter.data.PipelineStep
 import dev.forge.commandcenter.data.RemoteForgeBackendClient
 import dev.forge.commandcenter.data.ReviewTab
 import dev.forge.commandcenter.data.RiskLevel
+import dev.forge.commandcenter.data.ShellSubTab
 import dev.forge.commandcenter.data.StepStatus
 import dev.forge.commandcenter.data.TerminalHost
 import dev.forge.commandcenter.data.TerminalLine
@@ -69,7 +72,8 @@ class ForgeViewModel(
                     apiToken = saved.apiToken.ifBlank { state.apiToken },
                     runner = saved.runner,
                     terminalHost = if (saved.runner == ExecutionRunner.LOCAL) TerminalHost.LOCAL else TerminalHost.SANDBOX,
-                    latencyMs = saved.runner.defaultLatencyMs
+                    latencyMs = saved.runner.defaultLatencyMs,
+                    ftpConfig = saved.ftpConfig
                 )
             }
             if (saved.backendMode == BackendMode.REMOTE && saved.backendUrl.isNotBlank()) {
@@ -84,7 +88,8 @@ class ForgeViewModel(
             backendMode = state.backendMode,
             backendUrl = state.backendUrl.trim(),
             apiToken = state.apiToken.trim(),
-            runner = state.runner
+            runner = state.runner,
+            ftpConfig = state.ftpConfig
         )
         viewModelScope.launch {
             runCatching { settingsStore.save(snapshot) }
@@ -703,6 +708,209 @@ class ForgeViewModel(
                     TerminalLine(TerminalLineKind.ERROR, "[blocked] $cmd"),
                 snackbarMessage = "Command blocked by policy"
             )
+        }
+    }
+
+    fun selectShellSubTab(subTab: ShellSubTab) {
+        _uiState.update { it.copy(shellSubTab = subTab) }
+    }
+
+    fun updateFtpConfig(config: FtpConfig) {
+        _uiState.update { it.copy(ftpConfig = config, ftpError = null) }
+    }
+
+    fun ftpConnect() {
+        val state = _uiState.value
+        val cfg = state.ftpConfig
+        if (state.backendMode == BackendMode.REMOTE && cfg.host.trim().isEmpty()) {
+            _uiState.update { it.copy(ftpError = "Enter an FTP host first") }
+            return
+        }
+        persistSettings()
+        ftpListPath("/")
+    }
+
+    fun ftpDisconnect() {
+        _uiState.update {
+            it.copy(
+                ftpConnected = false,
+                ftpEntries = emptyList(),
+                ftpPath = "/",
+                ftpPreview = null,
+                ftpError = null,
+                snackbarMessage = "FTP disconnected"
+            )
+        }
+    }
+
+    fun ftpListPath(path: String) {
+        val cfg = _uiState.value.ftpConfig
+        _uiState.update { it.copy(ftpLoading = true, ftpError = null) }
+        viewModelScope.launch {
+            try {
+                val entries = activeClient.ftpList(cfg, path)
+                _uiState.update {
+                    it.copy(
+                        ftpConnected = true,
+                        ftpLoading = false,
+                        ftpPath = path.ifBlank { "/" },
+                        ftpEntries = entries,
+                        ftpError = null
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        ftpLoading = false,
+                        ftpError = e.message ?: "FTP connection failed",
+                        snackbarMessage = "FTP error: ${e.message ?: "failed"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun ftpGoUp() {
+        val current = _uiState.value.ftpPath.trimEnd('/')
+        val parent = current.substringBeforeLast('/', "").ifBlank { "/" }
+        ftpListPath(parent)
+    }
+
+    fun ftpOpenEntry(entry: FtpEntry) {
+        if (entry.isDir) {
+            ftpListPath(entry.path)
+            return
+        }
+        val cfg = _uiState.value.ftpConfig
+        _uiState.update { it.copy(ftpLoading = true, ftpError = null) }
+        viewModelScope.launch {
+            try {
+                val preview = activeClient.ftpRead(cfg, entry.path)
+                _uiState.update { it.copy(ftpLoading = false, ftpPreview = preview) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        ftpLoading = false,
+                        ftpError = e.message ?: "Failed to read file",
+                        snackbarMessage = "FTP read failed: ${e.message ?: "error"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun ftpClosePreview() {
+        _uiState.update { it.copy(ftpPreview = null) }
+    }
+
+    fun ftpUploadText(filename: String, content: String) {
+        val name = filename.trim()
+        if (name.isEmpty()) return
+        val base = _uiState.value.ftpPath.trimEnd('/')
+        val targetPath = if (name.startsWith("/")) name else "$base/$name".replace("//", "/")
+        val cfg = _uiState.value.ftpConfig
+        _uiState.update { it.copy(ftpLoading = true) }
+        viewModelScope.launch {
+            try {
+                activeClient.ftpUpload(cfg, targetPath, content = content)
+                val entries = activeClient.ftpList(cfg, _uiState.value.ftpPath)
+                _uiState.update {
+                    it.copy(
+                        ftpLoading = false,
+                        ftpEntries = entries,
+                        ftpPreview = it.ftpPreview?.takeIf { p -> p.path != targetPath }
+                            ?: it.ftpPreview?.copy(content = content, size = content.length.toLong()),
+                        snackbarMessage = "Uploaded $targetPath"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(ftpLoading = false, snackbarMessage = "Upload failed: ${e.message ?: "error"}")
+                }
+            }
+        }
+    }
+
+    fun ftpUploadBinary(filename: String, base64: String) {
+        val name = filename.trim().ifBlank { "upload.bin" }
+        val base = _uiState.value.ftpPath.trimEnd('/')
+        val targetPath = "$base/$name".replace("//", "/")
+        val cfg = _uiState.value.ftpConfig
+        _uiState.update { it.copy(ftpLoading = true) }
+        viewModelScope.launch {
+            try {
+                activeClient.ftpUpload(cfg, targetPath, contentBase64 = base64)
+                val entries = activeClient.ftpList(cfg, _uiState.value.ftpPath)
+                _uiState.update {
+                    it.copy(ftpLoading = false, ftpEntries = entries, snackbarMessage = "Uploaded $name")
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(ftpLoading = false, snackbarMessage = "Upload failed: ${e.message ?: "error"}")
+                }
+            }
+        }
+    }
+
+    fun ftpCreateFolder(folderName: String) {
+        val name = folderName.trim()
+        if (name.isEmpty()) return
+        val base = _uiState.value.ftpPath.trimEnd('/')
+        val targetPath = if (name.startsWith("/")) name else "$base/$name".replace("//", "/")
+        val cfg = _uiState.value.ftpConfig
+        _uiState.update { it.copy(ftpLoading = true) }
+        viewModelScope.launch {
+            try {
+                activeClient.ftpMkdir(cfg, targetPath)
+                val entries = activeClient.ftpList(cfg, _uiState.value.ftpPath)
+                _uiState.update {
+                    it.copy(ftpLoading = false, ftpEntries = entries, snackbarMessage = "Created $name")
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(ftpLoading = false, snackbarMessage = "Create folder failed: ${e.message ?: "error"}")
+                }
+            }
+        }
+    }
+
+    fun ftpDeleteEntry(path: String, isDir: Boolean) {
+        val cfg = _uiState.value.ftpConfig
+        _uiState.update { it.copy(ftpLoading = true, ftpPreview = null) }
+        viewModelScope.launch {
+            try {
+                activeClient.ftpDelete(cfg, path, isDir)
+                val entries = activeClient.ftpList(cfg, _uiState.value.ftpPath)
+                _uiState.update {
+                    it.copy(ftpLoading = false, ftpEntries = entries, snackbarMessage = "Deleted ${path.substringAfterLast('/')}")
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(ftpLoading = false, snackbarMessage = "Delete failed: ${e.message ?: "error"}")
+                }
+            }
+        }
+    }
+
+    fun ftpRenameEntry(fromPath: String, newName: String) {
+        val cleanName = newName.trim()
+        if (cleanName.isEmpty()) return
+        val parent = fromPath.trimEnd('/').substringBeforeLast('/', "")
+        val targetPath = if (cleanName.startsWith("/")) cleanName else "$parent/$cleanName".replace("//", "/")
+        val cfg = _uiState.value.ftpConfig
+        _uiState.update { it.copy(ftpLoading = true, ftpPreview = null) }
+        viewModelScope.launch {
+            try {
+                activeClient.ftpRename(cfg, fromPath, targetPath)
+                val entries = activeClient.ftpList(cfg, _uiState.value.ftpPath)
+                _uiState.update {
+                    it.copy(ftpLoading = false, ftpEntries = entries, snackbarMessage = "Renamed to $cleanName")
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(ftpLoading = false, snackbarMessage = "Rename failed: ${e.message ?: "error"}")
+                }
+            }
         }
     }
 

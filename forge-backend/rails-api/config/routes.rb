@@ -24,6 +24,13 @@ Rails.application.routes.draw do
       get "github/repos/:owner/:repo", to: "github#show_repo", constraints: { repo: /[^\/]+/ }
       post "github/repos/:owner/:repo/pulls", to: "github#create_pr", constraints: { repo: /[^\/]+/ }
 
+      post "ftp/list", to: "ftp#list"
+      post "ftp/read", to: "ftp#read"
+      post "ftp/upload", to: "ftp#upload"
+      post "ftp/mkdir", to: "ftp#mkdir"
+      post "ftp/delete", to: "ftp#delete"
+      post "ftp/rename", to: "ftp#rename"
+
       namespace :internal do
         post "runs/:run_id/events", to: "orchestrator_events#create"
       end

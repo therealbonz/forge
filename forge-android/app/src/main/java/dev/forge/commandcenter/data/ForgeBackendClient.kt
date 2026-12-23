@@ -42,8 +42,8 @@ sealed interface BackendEvent {
 }
 
 /**
- * Contract for connecting Forge Android to the Rails API / ActionCable WebSocket
- * and Python multi-agent orchestrator.
+ * Contract for connecting Forge Android to the Rails API / ActionCable WebSocket,
+ * Python multi-agent orchestrator, sandbox shell, and FTP/FTPS client.
  */
 interface ForgeBackendClient {
     val events: Flow<BackendEvent>
@@ -69,10 +69,31 @@ interface ForgeBackendClient {
         project: ProjectWorkspace,
         allowGuarded: Boolean = false
     ): ShellExecResult
+
+    suspend fun ftpList(config: FtpConfig, path: String): List<FtpEntry> = emptyList()
+    suspend fun ftpRead(config: FtpConfig, path: String): FtpFilePreview =
+        FtpFilePreview(path = path, size = 0, isBinary = false, truncated = false, content = "")
+    suspend fun ftpUpload(
+        config: FtpConfig,
+        path: String,
+        content: String? = null,
+        contentBase64: String? = null
+    ) {}
+    suspend fun ftpMkdir(config: FtpConfig, path: String) {}
+    suspend fun ftpDelete(config: FtpConfig, path: String, isDir: Boolean) {}
+    suspend fun ftpRename(config: FtpConfig, from: String, to: String) {}
 }
 
 class DemoForgeBackendClient : ForgeBackendClient {
     override val events: Flow<BackendEvent> = emptyFlow()
+
+    private val demoDirs = mutableSetOf("/", "/public_html", "/logs")
+    private val demoFiles = mutableMapOf(
+        "/README.txt" to "Welcome to Forge Demo FTP.\nSwitch to Rails API in Infra to browse real FTP/FTPS servers.",
+        "/public_html/index.html" to "<!doctype html>\n<html><body><h1>Hello from Forge FTP</h1></body></html>",
+        "/public_html/app.js" to "console.log('Forge connected');",
+        "/logs/deploy.log" to "[21:00] Deployed v0.1.0\n[21:02] Health check OK"
+    )
 
     override suspend fun pingRunner(runner: ExecutionRunner): Int {
         return when (runner) {
@@ -110,7 +131,7 @@ class DemoForgeBackendClient : ForgeBackendClient {
                 TerminalLine(TerminalLineKind.OUTPUT, "On branch ${project.branch}"),
                 TerminalLine(TerminalLineKind.OUTPUT, "Changes ready for review (3 files)")
             )
-            normalized == "ls" -> listOf(
+            normalized == "ls" || normalized == "ls -la" -> listOf(
                 TerminalLine(TerminalLineKind.OUTPUT, "app/  config/  db/  spec/  Dockerfile  Gemfile  README.md")
             )
             normalized.startsWith("docker ps") -> listOf(
@@ -131,5 +152,71 @@ class DemoForgeBackendClient : ForgeBackendClient {
             )
         }
         return ShellExecResult(blocked = false, lines = lines)
+    }
+
+    override suspend fun ftpList(config: FtpConfig, path: String): List<FtpEntry> {
+        val norm = normalizeDemoPath(path)
+        val prefix = if (norm == "/") "/" else "$norm/"
+        val result = mutableListOf<FtpEntry>()
+
+        demoDirs.forEach { dir ->
+            if (dir != norm && dir.startsWith(prefix)) {
+                val rest = dir.removePrefix(prefix)
+                if (!rest.contains('/')) {
+                    result.add(FtpEntry(rest, dir, isDir = true, size = 4096, modified = "Dec 22 21:00"))
+                }
+            }
+        }
+        demoFiles.forEach { (filePath, body) ->
+            if (filePath.startsWith(prefix)) {
+                val rest = filePath.removePrefix(prefix)
+                if (!rest.contains('/')) {
+                    result.add(FtpEntry(rest, filePath, isDir = false, size = body.length.toLong(), modified = "Dec 22 21:05"))
+                }
+            }
+        }
+        return result.sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
+    }
+
+    override suspend fun ftpRead(config: FtpConfig, path: String): FtpFilePreview {
+        val norm = normalizeDemoPath(path)
+        val body = demoFiles[norm] ?: ""
+        return FtpFilePreview(norm, body.length.toLong(), isBinary = false, truncated = false, content = body)
+    }
+
+    override suspend fun ftpUpload(
+        config: FtpConfig,
+        path: String,
+        content: String?,
+        contentBase64: String?
+    ) {
+        val norm = normalizeDemoPath(path)
+        demoFiles[norm] = content ?: "(binary upload — ${contentBase64?.length ?: 0} base64 chars)"
+    }
+
+    override suspend fun ftpMkdir(config: FtpConfig, path: String) {
+        demoDirs.add(normalizeDemoPath(path))
+    }
+
+    override suspend fun ftpDelete(config: FtpConfig, path: String, isDir: Boolean) {
+        val norm = normalizeDemoPath(path)
+        if (isDir) demoDirs.remove(norm) else demoFiles.remove(norm)
+    }
+
+    override suspend fun ftpRename(config: FtpConfig, from: String, to: String) {
+        val src = normalizeDemoPath(from)
+        val dst = normalizeDemoPath(to)
+        if (demoFiles.containsKey(src)) {
+            val v = demoFiles.remove(src) ?: return
+            demoFiles[dst] = v
+        } else if (demoDirs.remove(src)) {
+            demoDirs.add(dst)
+        }
+    }
+
+    private fun normalizeDemoPath(path: String): String {
+        val trimmed = path.trim()
+        if (trimmed.isEmpty() || trimmed == "/") return "/"
+        return "/" + trimmed.trim('/')
     }
 }

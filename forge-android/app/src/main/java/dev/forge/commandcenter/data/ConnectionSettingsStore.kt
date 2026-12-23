@@ -1,6 +1,7 @@
 package dev.forge.commandcenter.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -12,7 +13,8 @@ data class ConnectionSettings(
     val backendMode: BackendMode = BackendMode.DEMO,
     val backendUrl: String = "http://10.0.2.2:3000",
     val apiToken: String = "dev-client-token",
-    val runner: ExecutionRunner = ExecutionRunner.VPS
+    val runner: ExecutionRunner = ExecutionRunner.VPS,
+    val ftpConfig: FtpConfig = FtpConfig()
 )
 
 interface ConnectionSettingsStore {
@@ -35,6 +37,11 @@ class DataStoreConnectionSettingsStore(
         val BACKEND_URL = stringPreferencesKey("backend_url")
         val ENCRYPTED_TOKEN = stringPreferencesKey("encrypted_api_token")
         val RUNNER = stringPreferencesKey("execution_runner")
+        val FTP_HOST = stringPreferencesKey("ftp_host")
+        val FTP_PORT = stringPreferencesKey("ftp_port")
+        val FTP_USERNAME = stringPreferencesKey("ftp_username")
+        val ENCRYPTED_FTP_PASSWORD = stringPreferencesKey("encrypted_ftp_password")
+        val FTP_USE_TLS = booleanPreferencesKey("ftp_use_tls")
     }
 
     override suspend fun load(): ConnectionSettings? {
@@ -47,21 +54,35 @@ class DataStoreConnectionSettingsStore(
             runCatching { ExecutionRunner.valueOf(raw) }.getOrNull()
         } ?: ExecutionRunner.VPS
         val token = prefs[Keys.ENCRYPTED_TOKEN]?.let(SecretCipher::decrypt).orEmpty()
+        val ftpPassword = prefs[Keys.ENCRYPTED_FTP_PASSWORD]?.let(SecretCipher::decrypt).orEmpty()
         return ConnectionSettings(
             backendMode = mode,
             backendUrl = savedUrl,
             apiToken = token,
-            runner = runner
+            runner = runner,
+            ftpConfig = FtpConfig(
+                host = prefs[Keys.FTP_HOST].orEmpty(),
+                port = prefs[Keys.FTP_PORT] ?: "21",
+                username = prefs[Keys.FTP_USERNAME].orEmpty(),
+                password = ftpPassword,
+                useTls = prefs[Keys.FTP_USE_TLS] ?: false
+            )
         )
     }
 
     override suspend fun save(settings: ConnectionSettings) {
-        val encrypted = SecretCipher.encrypt(settings.apiToken)
+        val encryptedToken = SecretCipher.encrypt(settings.apiToken)
+        val encryptedFtpPass = SecretCipher.encrypt(settings.ftpConfig.password)
         context.forgeSettingsDataStore.edit { prefs ->
             prefs[Keys.BACKEND_MODE] = settings.backendMode.name
             prefs[Keys.BACKEND_URL] = settings.backendUrl.trim()
-            prefs[Keys.ENCRYPTED_TOKEN] = encrypted
+            prefs[Keys.ENCRYPTED_TOKEN] = encryptedToken
             prefs[Keys.RUNNER] = settings.runner.name
+            prefs[Keys.FTP_HOST] = settings.ftpConfig.host.trim()
+            prefs[Keys.FTP_PORT] = settings.ftpConfig.port.trim().ifBlank { "21" }
+            prefs[Keys.FTP_USERNAME] = settings.ftpConfig.username.trim()
+            prefs[Keys.ENCRYPTED_FTP_PASSWORD] = encryptedFtpPass
+            prefs[Keys.FTP_USE_TLS] = settings.ftpConfig.useTls
         }
     }
 

@@ -138,10 +138,37 @@ fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
                 NavTab.SHELL -> TerminalScreen(
                     state = state,
                     biometricPolicyEnabled = viewModel.isBiometricRequiredForShell(),
+                    onSelectSubTab = viewModel::selectShellSubTab,
                     onSelectHost = viewModel::setTerminalHost,
                     onRunCommand = viewModel::runShellCommand,
                     onConfirmGuard = ::confirmShellWithOptionalBiometric,
-                    onCancelGuard = viewModel::cancelGuardedCommand
+                    onCancelGuard = viewModel::cancelGuardedCommand,
+                    onFtpConfigChange = viewModel::updateFtpConfig,
+                    onFtpConnect = viewModel::ftpConnect,
+                    onFtpDisconnect = viewModel::ftpDisconnect,
+                    onFtpRefresh = { viewModel.ftpListPath(state.ftpPath) },
+                    onFtpGoUp = viewModel::ftpGoUp,
+                    onFtpOpenEntry = viewModel::ftpOpenEntry,
+                    onFtpClosePreview = viewModel::ftpClosePreview,
+                    onFtpCreateFolder = viewModel::ftpCreateFolder,
+                    onFtpUploadText = viewModel::ftpUploadText,
+                    onFtpUploadBinary = viewModel::ftpUploadBinary,
+                    onFtpDeleteEntry = { path, isDir ->
+                        val needsBio = viewModel.isBiometricRequiredForShell()
+                        if (!needsBio || activity == null) {
+                            viewModel.ftpDeleteEntry(path, isDir)
+                        } else {
+                            BiometricAuth.authenticate(
+                                activity = activity,
+                                title = "Delete Remote FTP Item",
+                                subtitle = path,
+                                onSuccess = { viewModel.ftpDeleteEntry(path, isDir) },
+                                onError = { err -> viewModel.showNotice("Delete locked: $err") }
+                            )
+                        }
+                    },
+                    onFtpRenameEntry = viewModel::ftpRenameEntry,
+                    onNotify = viewModel::showNotice
                 )
 
                 NavTab.INFRA -> InfraScreen(

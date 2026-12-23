@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +53,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.forge.commandcenter.data.ForgeUiState
+import dev.forge.commandcenter.data.FtpConfig
+import dev.forge.commandcenter.data.FtpEntry
+import dev.forge.commandcenter.data.ShellSubTab
 import dev.forge.commandcenter.data.TerminalHost
 import dev.forge.commandcenter.data.TerminalLineKind
 import dev.forge.commandcenter.ui.theme.LocalForgeColors
@@ -60,6 +64,104 @@ import dev.forge.commandcenter.ui.theme.LocalForgeColors
 fun TerminalScreen(
     state: ForgeUiState,
     biometricPolicyEnabled: Boolean = true,
+    onSelectSubTab: (ShellSubTab) -> Unit = {},
+    onSelectHost: (TerminalHost) -> Unit,
+    onRunCommand: (String) -> Unit,
+    onConfirmGuard: () -> Unit,
+    onCancelGuard: () -> Unit,
+    onFtpConfigChange: (FtpConfig) -> Unit = {},
+    onFtpConnect: () -> Unit = {},
+    onFtpDisconnect: () -> Unit = {},
+    onFtpRefresh: () -> Unit = {},
+    onFtpGoUp: () -> Unit = {},
+    onFtpOpenEntry: (FtpEntry) -> Unit = {},
+    onFtpClosePreview: () -> Unit = {},
+    onFtpCreateFolder: (String) -> Unit = {},
+    onFtpUploadText: (String, String) -> Unit = { _, _ -> },
+    onFtpUploadBinary: (String, String) -> Unit = { _, _ -> },
+    onFtpDeleteEntry: (String, Boolean) -> Unit = { _, _ -> },
+    onFtpRenameEntry: (String, String) -> Unit = { _, _ -> },
+    onNotify: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val sem = LocalForgeColors.current
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Segmented Shell Switcher: Terminal | FTP
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, sem.hairline, RoundedCornerShape(14.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            ShellSubTab.entries.forEach { tab ->
+                val selected = state.shellSubTab == tab
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                        .clickable { onSelectSubTab(tab) }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        if (state.shellSubTab == ShellSubTab.FTP) {
+            FtpClientPanel(
+                state = state,
+                biometricPolicyEnabled = biometricPolicyEnabled,
+                onConfigChange = onFtpConfigChange,
+                onConnect = onFtpConnect,
+                onDisconnect = onFtpDisconnect,
+                onRefresh = onFtpRefresh,
+                onGoUp = onFtpGoUp,
+                onOpenEntry = onFtpOpenEntry,
+                onClosePreview = onFtpClosePreview,
+                onCreateFolder = onFtpCreateFolder,
+                onUploadText = onFtpUploadText,
+                onUploadBinary = onFtpUploadBinary,
+                onDeleteEntry = onFtpDeleteEntry,
+                onRenameEntry = onFtpRenameEntry,
+                onNotify = onNotify,
+                modifier = Modifier.weight(1f)
+            )
+            return@Column
+        }
+
+        TerminalBody(
+            state = state,
+            biometricPolicyEnabled = biometricPolicyEnabled,
+            onSelectHost = onSelectHost,
+            onRunCommand = onRunCommand,
+            onConfirmGuard = onConfirmGuard,
+            onCancelGuard = onCancelGuard,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun TerminalBody(
+    state: ForgeUiState,
+    biometricPolicyEnabled: Boolean,
     onSelectHost: (TerminalHost) -> Unit,
     onRunCommand: (String) -> Unit,
     onConfirmGuard: () -> Unit,
@@ -85,11 +187,9 @@ fun TerminalScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(14.dp),
+            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Host selector strip
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -120,7 +220,6 @@ fun TerminalScreen(
             }
         }
 
-        // Resource strip
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -135,7 +234,6 @@ fun TerminalScreen(
             Text("${state.latencyMs} ms", style = MaterialTheme.typography.bodySmall, color = sem.success, fontWeight = FontWeight.Medium)
         }
 
-        // Terminal Output Buffer
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -176,7 +274,6 @@ fun TerminalScreen(
             }
         }
 
-        // Quick Command Chips (2 compact categorized rows)
         val systemCommands = listOf(
             QuickCommand("pwd", "pwd"),
             QuickCommand("ls -la", "ls -la"),
@@ -209,7 +306,6 @@ fun TerminalScreen(
             QuickCommandRow(commands = devCommands, onRunCommand = onRunCommand)
         }
 
-        // Command Input
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

@@ -16,5 +16,6 @@ module ForgeApi
     config.active_job.queue_adapter = :sidekiq
     config.action_cable.mount_path = "/cable"
     config.action_cable.disable_request_forgery_protection = true
+    config.filter_parameters += %i[password token api_token content_base64]
   end
 end

@@ -21,6 +21,10 @@ class RemoteForgeBackendClientTest {
             "wss://api.forge.dev/cable?token=abc%2B123",
             RemoteForgeBackendClient.toCableUrl("https://api.forge.dev", "abc+123")
         )
+        assertEquals(
+            "wss://forge.therealbonz.com/cable?token=tok",
+            RemoteForgeBackendClient.toCableUrl("HTTPS://forge.therealbonz.com/", "tok")
+        )
     }
 
     @Test
