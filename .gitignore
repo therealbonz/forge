@@ -1,0 +1,30 @@
+# Secrets & local environment
+.env
+*.env.local
+local.properties
+
+# Android / Gradle build outputs
+forge-android/.gradle/
+forge-android/**/build/
+forge-android/.idea/
+forge-android/*.iml
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# Rails / Ruby
+forge-backend/rails-api/log/*
+forge-backend/rails-api/tmp/*
+forge-backend/rails-api/vendor/bundle/
+forge-backend/rails-api/.bundle/
+
+# Python
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# OS
+.DS_Store
+Thumbs.db

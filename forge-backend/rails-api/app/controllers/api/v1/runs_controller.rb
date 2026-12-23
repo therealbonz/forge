@@ -1,0 +1,59 @@
+require "securerandom"
+
+module Api
+  module V1
+    class RunsController < ApplicationController
+      def create
+        workspace = Workspace.find_by(id: params[:workspace_id]) || Workspace.first!
+        prompt = params.require(:prompt).to_s.strip
+        via = params[:via].presence || "Typed"
+        runner = params[:runner].to_s == "local" ? "local" : "vps"
+        now_label = Time.current.strftime("%H:%M")
+
+        run = AgentRun.create!(
+          id: "run-#{SecureRandom.hex(6)}",
+          workspace: workspace,
+          prompt: prompt,
+          via: via,
+          runner: runner,
+          status: "queued",
+          pipeline: [
+            { id: "pm", label: "PM", status: "running" },
+            { id: "coder", label: "Coding", status: "pending" },
+            { id: "tester", label: "Testing", status: "pending" },
+            { id: "security", label: "Security", status: "pending" }
+          ]
+        )
+
+        user_msg = ChatMessage.create!(
+          id: "u-#{SecureRandom.hex(5)}",
+          workspace: workspace,
+          is_user: true,
+          sender_label: "You",
+          text: prompt,
+          timestamp_label: now_label,
+          via: via
+        )
+
+        broadcast_event(
+          event: "run_created",
+          run_id: run.id,
+          workspace_id: workspace.id,
+          pipeline: run.pipeline,
+          message: {
+            id: user_msg.id,
+            isUser: true,
+            senderLabel: "You",
+            text: prompt,
+            timestamp: now_label,
+            via: via
+          }
+        )
+
+        DispatchRunJob.perform_later(run.id)
+
+        render json: { run_id: run.id, status: "queued", runner: runner }, status: :accepted
+      end
+    end
+  end
+end

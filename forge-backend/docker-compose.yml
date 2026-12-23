@@ -1,0 +1,90 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-forge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forge_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-forge_development}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-forge} -d ${POSTGRES_DB:-forge_development}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  orchestrator:
+    build: ./orchestrator
+    environment:
+      FORGE_INTERNAL_TOKEN: ${FORGE_INTERNAL_TOKEN:-dev-internal-token}
+      FORGE_STEP_DELAY_SECONDS: ${FORGE_STEP_DELAY_SECONDS:-0.65}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5-codex}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-anthropic/claude-sonnet-4}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3-coder:32b}
+    ports:
+      - "8001:8001"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  rails-api:
+    build: ./rails-api
+    command: bash -c "bundle exec rails db:prepare && bundle exec rails db:seed && bundle exec puma -C config/puma.rb"
+    environment:
+      RAILS_ENV: development
+      DATABASE_URL: postgres://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:-forge_dev_password}@postgres:5432/${POSTGRES_DB:-forge_development}
+      REDIS_URL: redis://redis:6379/0
+      ORCHESTRATOR_URL: http://orchestrator:8001
+      RAILS_CALLBACK_BASE_URL: http://rails-api:3000
+      FORGE_API_TOKEN: ${FORGE_API_TOKEN:-dev-client-token}
+      FORGE_INTERNAL_TOKEN: ${FORGE_INTERNAL_TOKEN:-dev-internal-token}
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:-dev-secret-key-base-change-in-production-0123456789abcdef}
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      orchestrator:
+        condition: service_started
+
+  sidekiq:
+    build: ./rails-api
+    command: bundle exec sidekiq -C config/sidekiq.yml
+    environment:
+      RAILS_ENV: development
+      DATABASE_URL: postgres://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:-forge_dev_password}@postgres:5432/${POSTGRES_DB:-forge_development}
+      REDIS_URL: redis://redis:6379/0
+      ORCHESTRATOR_URL: http://orchestrator:8001
+      RAILS_CALLBACK_BASE_URL: http://rails-api:3000
+      FORGE_API_TOKEN: ${FORGE_API_TOKEN:-dev-client-token}
+      FORGE_INTERNAL_TOKEN: ${FORGE_INTERNAL_TOKEN:-dev-internal-token}
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:-dev-secret-key-base-change-in-production-0123456789abcdef}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      orchestrator:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  redis_data:

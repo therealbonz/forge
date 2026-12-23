@@ -1,0 +1,51 @@
+module Api
+  module V1
+    class WorkspacesController < ApplicationController
+      def state
+        render json: {
+          workspaces: Workspace.all.map { |w| serialize_workspace(w) },
+          agents: AgentProfile.order(:id).map { |a| serialize_agent(a) },
+          approvals: ApprovalGate.order(:id).map { |g| serialize_approval(g) },
+          policies: SecurityPolicy.order(:id).map { |p| serialize_policy(p) },
+          messages: ChatMessage.order(:created_at).map { |m| serialize_message(m) },
+          diff_notes: DiffNote.order(:created_at).group_by(&:file_id).transform_values { |rows| rows.map(&:body) }
+        }
+      end
+
+      private
+
+      def serialize_workspace(w)
+        { id: w.id, org: w.org, name: w.name, stack: w.stack, branch: w.branch, ciStatus: w.ci_status, repos: w.repos }
+      end
+
+      def serialize_agent(a)
+        {
+          id: a.id, name: a.name, initials: a.initials, role: a.role, status: a.status.upcase,
+          modelVps: a.model_vps, modelLocal: a.model_local, lastAction: a.last_action,
+          permissions: a.permissions, autoMode: a.auto_mode, recentLogs: a.recent_logs
+        }
+      end
+
+      def serialize_approval(g)
+        {
+          id: g.id, workspaceId: g.workspace_id, title: g.title, summary: g.summary,
+          agentName: g.agent_name, risk: g.risk.upcase, status: g.status.upcase,
+          fileCount: g.file_count, checksSummary: g.checks_summary, commandPreview: g.command_preview
+        }
+      end
+
+      def serialize_policy(p)
+        { id: p.id, label: p.label, description: p.description, enabled: p.enabled }
+      end
+
+      def serialize_message(m)
+        {
+          id: m.id, isUser: m.is_user, senderLabel: m.sender_label, text: m.text,
+          timestamp: m.timestamp_label, via: m.via, badge: m.badge,
+          badgePositive: m.badge_positive, steps: m.steps, linkAction: m.link_action,
+          approvalId: m.approval_id
+        }
+      end
+    end
+  end
+end

@@ -1,0 +1,679 @@
+package dev.forge.commandcenter.ui.state
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.forge.commandcenter.data.AgentFilter
+import dev.forge.commandcenter.data.AgentStatus
+import dev.forge.commandcenter.data.ApprovalStatus
+import dev.forge.commandcenter.data.BackendEvent
+import dev.forge.commandcenter.data.BackendMode
+import dev.forge.commandcenter.data.ChatLinkAction
+import dev.forge.commandcenter.data.ChatMessage
+import dev.forge.commandcenter.data.ChatStep
+import dev.forge.commandcenter.data.CommandGuard
+import dev.forge.commandcenter.data.ConnectionStatus
+import dev.forge.commandcenter.data.DemoFixtures
+import dev.forge.commandcenter.data.DemoForgeBackendClient
+import dev.forge.commandcenter.data.ExecutionRunner
+import dev.forge.commandcenter.data.ForgeBackendClient
+import dev.forge.commandcenter.data.ForgeUiState
+import dev.forge.commandcenter.data.NavTab
+import dev.forge.commandcenter.data.PipelineStep
+import dev.forge.commandcenter.data.RemoteForgeBackendClient
+import dev.forge.commandcenter.data.ReviewTab
+import dev.forge.commandcenter.data.StepStatus
+import dev.forge.commandcenter.data.TerminalHost
+import dev.forge.commandcenter.data.TerminalLine
+import dev.forge.commandcenter.data.TerminalLineKind
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class ForgeViewModel(
+    private val demoClient: ForgeBackendClient = DemoForgeBackendClient(),
+    private val remoteClient: ForgeBackendClient = RemoteForgeBackendClient()
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(ForgeUiState())
+    val uiState: StateFlow<ForgeUiState> = _uiState.asStateFlow()
+
+    private var eventCollectorJob: Job? = null
+    private var voiceSampleCursor = 0
+    private var messageCounter = 100
+
+    private val activeClient: ForgeBackendClient
+        get() = if (_uiState.value.backendMode == BackendMode.REMOTE) remoteClient else demoClient
+
+    override fun onCleared() {
+        eventCollectorJob?.cancel()
+        remoteClient.disconnect()
+        super.onCleared()
+    }
+
+    fun updateBackendUrl(url: String) {
+        _uiState.update { it.copy(backendUrl = url) }
+    }
+
+    fun updateApiToken(token: String) {
+        _uiState.update { it.copy(apiToken = token) }
+    }
+
+    fun setBackendMode(mode: BackendMode) {
+        if (mode == BackendMode.DEMO) {
+            eventCollectorJob?.cancel()
+            remoteClient.disconnect()
+            _uiState.update {
+                it.copy(
+                    backendMode = BackendMode.DEMO,
+                    connectionStatus = ConnectionStatus.OFFLINE,
+                    snackbarMessage = "Switched to Demo Offline mode"
+                )
+            }
+        } else {
+            _uiState.update { it.copy(backendMode = BackendMode.REMOTE) }
+            connectRemoteBackend()
+        }
+    }
+
+    fun connectRemoteBackend() {
+        val url = _uiState.value.backendUrl.trim()
+        val token = _uiState.value.apiToken.trim()
+        val workspaceId = _uiState.value.activeProjectId
+        if (url.isEmpty()) {
+            _uiState.update { it.copy(snackbarMessage = "Enter a Rails API URL first") }
+            return
+        }
+
+        eventCollectorJob?.cancel()
+        eventCollectorJob = viewModelScope.launch {
+            remoteClient.events.collect(::handleBackendEvent)
+        }
+
+        _uiState.update {
+            it.copy(
+                backendMode = BackendMode.REMOTE,
+                connectionStatus = ConnectionStatus.CONNECTING
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                remoteClient.connect(url, token, workspaceId)
+                val bootstrap = remoteClient.fetchState()
+                if (bootstrap != null) {
+                    _uiState.update { state ->
+                        val mergedDiffs = state.diffFiles.map { file ->
+                            val notes = bootstrap.diffNotes[file.id] ?: emptyList()
+                            file.copy(reviewNotes = notes)
+                        }
+                        state.copy(
+                            projects = bootstrap.projects,
+                            activeProjectId = bootstrap.projects.firstOrNull { it.id == state.activeProjectId }?.id
+                                ?: bootstrap.projects.first().id,
+                            agents = bootstrap.agents,
+                            approvals = bootstrap.approvals,
+                            policies = bootstrap.policies,
+                            messages = bootstrap.messages.ifEmpty { state.messages },
+                            diffFiles = mergedDiffs,
+                            snackbarMessage = "Connected to Rails API"
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        connectionStatus = ConnectionStatus.ERROR,
+                        snackbarMessage = "Backend unreachable: ${e.message ?: "check URL"}"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleBackendEvent(event: BackendEvent) {
+        when (event) {
+            is BackendEvent.ConnectionChanged -> {
+                _uiState.update { state ->
+                    state.copy(
+                        connectionStatus = event.status,
+                        snackbarMessage = if (event.status == ConnectionStatus.ERROR && !event.detail.isNullOrBlank()) {
+                            "WebSocket: ${event.detail}"
+                        } else {
+                            state.snackbarMessage
+                        }
+                    )
+                }
+            }
+            is BackendEvent.RunCreated -> {
+                _uiState.update { state ->
+                    val exists = state.messages.any { it.id == event.message.id }
+                    state.copy(
+                        isOrchestrating = true,
+                        pipeline = event.pipeline.ifEmpty { state.pipeline },
+                        messages = if (exists) state.messages else state.messages + event.message
+                    )
+                }
+            }
+            is BackendEvent.PipelineUpdated -> {
+                _uiState.update { it.copy(pipeline = event.pipeline.ifEmpty { it.pipeline }) }
+            }
+            is BackendEvent.MessageUpserted -> {
+                _uiState.update { state ->
+                    val hasExisting = state.messages.any { it.id == event.message.id }
+                    val nextMessages = if (hasExisting) {
+                        state.messages.map { if (it.id == event.message.id) event.message else it }
+                    } else {
+                        state.messages + event.message
+                    }
+                    state.copy(
+                        isOrchestrating = !event.completed,
+                        pipeline = event.pipeline ?: state.pipeline,
+                        messages = nextMessages,
+                        snackbarMessage = if (event.completed) "Agent run completed" else state.snackbarMessage
+                    )
+                }
+            }
+            is BackendEvent.ApprovalResolved -> {
+                applyApprovalStatus(event.approvalId, event.status == ApprovalStatus.APPROVED)
+            }
+            is BackendEvent.AgentUpdated -> {
+                _uiState.update { state ->
+                    state.copy(
+                        agents = state.agents.map { agent ->
+                            if (agent.id != event.agentId) agent
+                            else agent.copy(
+                                status = event.status ?: agent.status,
+                                autoMode = event.autoMode ?: agent.autoMode
+                            )
+                        }
+                    )
+                }
+            }
+            is BackendEvent.PolicyUpdated -> {
+                _uiState.update { state ->
+                    state.copy(
+                        policies = state.policies.map { p ->
+                            if (p.id == event.policyId) p.copy(enabled = event.enabled) else p
+                        }
+                    )
+                }
+            }
+            is BackendEvent.DiffNoteAdded -> {
+                _uiState.update { state ->
+                    state.copy(
+                        diffFiles = state.diffFiles.map { f ->
+                            if (f.id == event.fileId && !f.reviewNotes.contains(event.body)) {
+                                f.copy(reviewNotes = f.reviewNotes + event.body)
+                            } else f
+                        }
+                    )
+                }
+            }
+            is BackendEvent.RunFailed -> {
+                _uiState.update {
+                    it.copy(
+                        isOrchestrating = false,
+                        snackbarMessage = "Run failed: ${event.error}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectTab(tab: NavTab) {
+        _uiState.update { it.copy(currentTab = tab, showProjectSheet = false, selectedAgentId = null) }
+    }
+
+    fun openApprovals() {
+        _uiState.update { it.copy(currentTab = NavTab.REVIEW, reviewTab = ReviewTab.APPROVALS, selectedRepoId = null) }
+    }
+
+    fun openDiffs() {
+        _uiState.update { it.copy(currentTab = NavTab.REVIEW, reviewTab = ReviewTab.CHANGES, selectedRepoId = null) }
+    }
+
+    fun handleChatLink(link: ChatLinkAction) {
+        _uiState.update {
+            it.copy(
+                currentTab = link.targetTab,
+                reviewTab = link.reviewTab ?: it.reviewTab,
+                selectedRepoId = null
+            )
+        }
+    }
+
+    fun setProjectSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(showProjectSheet = visible) }
+    }
+
+    fun selectProject(projectId: String) {
+        _uiState.update { state ->
+            val target = state.projects.firstOrNull { it.id == projectId } ?: return@update state
+            state.copy(
+                activeProjectId = target.id,
+                selectedRepoId = null,
+                showProjectSheet = false,
+                snackbarMessage = "Workspace: ${target.org}/${target.name}"
+            )
+        }
+    }
+
+    fun toggleRunner() {
+        val next = if (_uiState.value.runner == ExecutionRunner.VPS) ExecutionRunner.LOCAL else ExecutionRunner.VPS
+        setRunner(next)
+    }
+
+    fun setRunner(runner: ExecutionRunner) {
+        _uiState.update {
+            it.copy(
+                runner = runner,
+                terminalHost = if (runner == ExecutionRunner.LOCAL) TerminalHost.LOCAL else TerminalHost.SANDBOX,
+                latencyMs = runner.defaultLatencyMs,
+                snackbarMessage = "Runner switched to ${runner.displayLabel}"
+            )
+        }
+    }
+
+    fun pingActiveRunner() {
+        viewModelScope.launch {
+            val runner = _uiState.value.runner
+            try {
+                val latency = activeClient.pingRunner(runner)
+                _uiState.update {
+                    it.copy(
+                        latencyMs = latency,
+                        snackbarMessage = "${runner.displayLabel} healthy (${latency} ms)"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(snackbarMessage = "Ping failed: ${e.message ?: "unreachable"}")
+                }
+            }
+        }
+    }
+
+    fun updateDraftCommand(text: String) {
+        _uiState.update { it.copy(draftCommand = text) }
+    }
+
+    fun setVoiceSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(voiceSheetVisible = visible) }
+    }
+
+    fun applyVoiceTranscript(transcript: String) {
+        _uiState.update {
+            it.copy(
+                voiceSheetVisible = false,
+                draftCommand = transcript,
+                snackbarMessage = "Voice transcribed — review & send"
+            )
+        }
+    }
+
+    fun useNextSampleVoicePrompt() {
+        val sample = DemoFixtures.voiceSamples[voiceSampleCursor % DemoFixtures.voiceSamples.size]
+        voiceSampleCursor += 1
+        applyVoiceTranscript(sample)
+    }
+
+    fun sendCommand(rawText: String, via: String = "Typed") {
+        val prompt = rawText.trim()
+        if (prompt.isEmpty()) return
+
+        if (_uiState.value.backendMode == BackendMode.REMOTE) {
+            val workspaceId = _uiState.value.activeProjectId
+            val runner = _uiState.value.runner
+            _uiState.update { it.copy(draftCommand = "", isOrchestrating = true) }
+            viewModelScope.launch {
+                try {
+                    remoteClient.startRun(workspaceId, prompt, via, runner)
+                } catch (e: Exception) {
+                    _uiState.update {
+                        it.copy(
+                            isOrchestrating = false,
+                            snackbarMessage = "Failed to dispatch run: ${e.message ?: "error"}"
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        val timestamp = currentClock()
+        val userMsgId = "u-${++messageCounter}"
+        val agentMsgId = "a-${++messageCounter}"
+        val host = _uiState.value.runner.host
+
+        _uiState.update { state ->
+            state.copy(
+                draftCommand = "",
+                isOrchestrating = true,
+                messages = state.messages + ChatMessage(
+                    id = userMsgId,
+                    isUser = true,
+                    senderLabel = "You",
+                    text = prompt,
+                    timestamp = timestamp,
+                    via = via
+                ),
+                pipeline = listOf(
+                    PipelineStep("pm", "PM", StepStatus.RUNNING),
+                    PipelineStep("coder", "Coding", StepStatus.PENDING),
+                    PipelineStep("tester", "Testing", StepStatus.PENDING),
+                    PipelineStep("security", "Security", StepStatus.PENDING)
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            delay(550)
+            _uiState.update { state ->
+                state.copy(
+                    pipeline = listOf(
+                        PipelineStep("pm", "PM", StepStatus.DONE),
+                        PipelineStep("coder", "Coding", StepStatus.RUNNING),
+                        PipelineStep("tester", "Testing", StepStatus.PENDING),
+                        PipelineStep("security", "Security", StepStatus.PENDING)
+                    ),
+                    messages = state.messages + ChatMessage(
+                        id = agentMsgId,
+                        isUser = false,
+                        senderLabel = "Orchestrator",
+                        text = "Executing on $host inside isolated Docker sandbox.",
+                        timestamp = timestamp,
+                        steps = listOf(
+                            ChatStep("Task plan created by PM Agent", StepStatus.DONE),
+                            ChatStep("Applying scoped changes on branch", StepStatus.RUNNING)
+                        )
+                    )
+                )
+            }
+
+            delay(950)
+            _uiState.update { state ->
+                state.copy(
+                    isOrchestrating = false,
+                    pipeline = listOf(
+                        PipelineStep("pm", "PM", StepStatus.DONE),
+                        PipelineStep("coder", "Coding", StepStatus.DONE),
+                        PipelineStep("tester", "Testing", StepStatus.DONE),
+                        PipelineStep("security", "Security", StepStatus.DONE)
+                    ),
+                    messages = state.messages.map { msg ->
+                        if (msg.id != agentMsgId) msg
+                        else msg.copy(
+                            badge = "Sandbox ready",
+                            badgePositive = true,
+                            steps = listOf(
+                                ChatStep("Task plan created by PM Agent", StepStatus.DONE),
+                                ChatStep("Updated files & verified tests in Docker", StepStatus.DONE),
+                                ChatStep("No policy violations found", StepStatus.DONE)
+                            ),
+                            linkAction = ChatLinkAction("Review diff in GitHub tab", NavTab.REVIEW, ReviewTab.CHANGES)
+                        )
+                    },
+                    snackbarMessage = "Agent run completed in sandbox"
+                )
+            }
+        }
+    }
+
+    fun setAgentFilter(filter: AgentFilter) {
+        _uiState.update { it.copy(agentFilter = filter) }
+    }
+
+    fun selectAgent(agentId: String?) {
+        _uiState.update { it.copy(selectedAgentId = agentId) }
+    }
+
+    fun toggleAgentPause(agentId: String) {
+        var nextStatus: AgentStatus? = null
+        _uiState.update { state ->
+            var label = ""
+            val updated = state.agents.map { agent ->
+                if (agent.id != agentId) agent
+                else {
+                    val status = if (agent.status == AgentStatus.PAUSED) AgentStatus.ACTIVE else AgentStatus.PAUSED
+                    nextStatus = status
+                    label = "${agent.name}: ${status.label}"
+                    agent.copy(status = status)
+                }
+            }
+            state.copy(agents = updated, snackbarMessage = label)
+        }
+        val statusToSync = nextStatus ?: return
+        if (_uiState.value.backendMode == BackendMode.REMOTE) {
+            viewModelScope.launch {
+                runCatching { remoteClient.updateAgent(agentId, status = statusToSync) }
+            }
+        }
+    }
+
+    fun toggleAgentAutoMode(agentId: String) {
+        var nextAuto: Boolean? = null
+        _uiState.update { state ->
+            var label = ""
+            val updated = state.agents.map { agent ->
+                if (agent.id != agentId) agent
+                else {
+                    val auto = !agent.autoMode
+                    nextAuto = auto
+                    label = "${agent.name}: ${if (auto) "Sandbox Auto" else "Ask Before Write"}"
+                    agent.copy(autoMode = auto)
+                }
+            }
+            state.copy(agents = updated, snackbarMessage = label)
+        }
+        val autoToSync = nextAuto ?: return
+        if (_uiState.value.backendMode == BackendMode.REMOTE) {
+            viewModelScope.launch {
+                runCatching { remoteClient.updateAgent(agentId, autoMode = autoToSync) }
+            }
+        }
+    }
+
+    fun setReviewTab(tab: ReviewTab) {
+        _uiState.update { it.copy(reviewTab = tab, selectedRepoId = null) }
+    }
+
+    fun selectDiffFile(fileId: String) {
+        _uiState.update { it.copy(activeDiffFileId = fileId) }
+    }
+
+    fun addDiffReviewNote(note: String) {
+        val trimmed = note.trim()
+        if (trimmed.isEmpty()) return
+        val targetId = _uiState.value.activeDiffFile.id
+        _uiState.update { state ->
+            state.copy(
+                diffFiles = state.diffFiles.map { file ->
+                    if (file.id == targetId) file.copy(reviewNotes = file.reviewNotes + trimmed) else file
+                },
+                snackbarMessage = "Review note queued for Coding Agent"
+            )
+        }
+        if (_uiState.value.backendMode == BackendMode.REMOTE) {
+            viewModelScope.launch {
+                runCatching { remoteClient.addDiffNote(targetId, trimmed) }
+            }
+        }
+    }
+
+    fun selectRepo(repoId: String?) {
+        _uiState.update { it.copy(selectedRepoId = repoId) }
+    }
+
+    fun resolveApproval(approvalId: String, approve: Boolean) {
+        applyApprovalStatus(approvalId, approve)
+        if (_uiState.value.backendMode == BackendMode.REMOTE) {
+            viewModelScope.launch {
+                runCatching { remoteClient.resolveApproval(approvalId, approve) }
+            }
+        }
+    }
+
+    private fun applyApprovalStatus(approvalId: String, approve: Boolean) {
+        _uiState.update { state ->
+            var title = ""
+            val nextStatus = if (approve) ApprovalStatus.APPROVED else ApprovalStatus.REJECTED
+            val updatedApprovals = state.approvals.map { gate ->
+                if (gate.id == approvalId) {
+                    title = gate.title
+                    gate.copy(status = nextStatus)
+                } else {
+                    gate
+                }
+            }
+            val updatedPipeline = if (approve && approvalId == "apr-1") {
+                state.pipeline.map { step ->
+                    if (step.id == "security") step.copy(status = StepStatus.DONE) else step
+                }
+            } else {
+                state.pipeline
+            }
+            val updatedAgents = if (approve && approvalId == "apr-1") {
+                state.agents.map { agent ->
+                    if (agent.id == "security") agent.copy(status = AgentStatus.IDLE) else agent
+                }
+            } else {
+                state.agents
+            }
+            state.copy(
+                approvals = updatedApprovals,
+                pipeline = updatedPipeline,
+                agents = updatedAgents,
+                snackbarMessage = "${if (approve) "Approved" else "Rejected"}: $title"
+            )
+        }
+    }
+
+    fun setTerminalHost(host: TerminalHost) {
+        _uiState.update { state ->
+            state.copy(
+                terminalHost = host,
+                terminalLines = state.terminalLines + TerminalLine(
+                    TerminalLineKind.META,
+                    "Switched session to ${host.label}"
+                )
+            )
+        }
+    }
+
+    fun runShellCommand(rawCommand: String) {
+        val cmd = rawCommand.trim()
+        if (cmd.isEmpty()) return
+
+        if (cmd.equals("clear", ignoreCase = true)) {
+            _uiState.update {
+                it.copy(terminalLines = listOf(TerminalLine(TerminalLineKind.META, "Buffer cleared.")))
+            }
+            return
+        }
+
+        if (CommandGuard.requiresApproval(cmd)) {
+            _uiState.update { it.copy(pendingShellGuard = cmd) }
+            return
+        }
+
+        val state = _uiState.value
+        viewModelScope.launch {
+            try {
+                val res = activeClient.executeShell(cmd, state.runner, state.activeProject)
+                if (res.blocked) {
+                    _uiState.update { it.copy(pendingShellGuard = cmd) }
+                } else {
+                    _uiState.update { current ->
+                        current.copy(
+                            terminalLines = current.terminalLines +
+                                TerminalLine(TerminalLineKind.COMMAND, cmd) +
+                                res.lines
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update { current ->
+                    current.copy(
+                        terminalLines = current.terminalLines +
+                            TerminalLine(TerminalLineKind.COMMAND, cmd) +
+                            TerminalLine(TerminalLineKind.ERROR, "Error: ${e.message ?: "backend error"}")
+                    )
+                }
+            }
+        }
+    }
+
+    fun confirmGuardedCommand() {
+        val cmd = _uiState.value.pendingShellGuard ?: return
+        val state = _uiState.value
+        _uiState.update { it.copy(pendingShellGuard = null) }
+        viewModelScope.launch {
+            val res = runCatching {
+                activeClient.executeShell(cmd, state.runner, state.activeProject, allowGuarded = true)
+            }.getOrNull()
+            val outLines = res?.lines?.ifEmpty { null } ?: listOf(
+                TerminalLine(TerminalLineKind.WARNING, "[guard] Explicitly approved once — simulated dry-run complete.")
+            )
+            _uiState.update { current ->
+                current.copy(
+                    terminalLines = current.terminalLines + TerminalLine(TerminalLineKind.COMMAND, cmd) + outLines,
+                    snackbarMessage = "Command allowed once (dry-run)"
+                )
+            }
+        }
+    }
+
+    fun cancelGuardedCommand() {
+        val cmd = _uiState.value.pendingShellGuard ?: return
+        _uiState.update { state ->
+            state.copy(
+                pendingShellGuard = null,
+                terminalLines = state.terminalLines +
+                    TerminalLine(TerminalLineKind.ERROR, "[blocked] $cmd"),
+                snackbarMessage = "Command blocked by policy"
+            )
+        }
+    }
+
+    fun togglePolicy(policyId: String) {
+        var nextEnabled: Boolean? = null
+        _uiState.update { state ->
+            state.copy(
+                policies = state.policies.map { policy ->
+                    if (policy.id == policyId) {
+                        val updated = !policy.enabled
+                        nextEnabled = updated
+                        policy.copy(enabled = updated)
+                    } else policy
+                }
+            )
+        }
+        val enabledToSync = nextEnabled ?: return
+        if (_uiState.value.backendMode == BackendMode.REMOTE) {
+            viewModelScope.launch {
+                runCatching { remoteClient.updatePolicy(policyId, enabledToSync) }
+            }
+        }
+    }
+
+    fun resetDemo() {
+        eventCollectorJob?.cancel()
+        remoteClient.disconnect()
+        val keepTab = _uiState.value.currentTab
+        _uiState.value = ForgeUiState(currentTab = keepTab, snackbarMessage = "Demo state reset")
+    }
+
+    fun clearSnackbar() {
+        _uiState.update { it.copy(snackbarMessage = null) }
+    }
+
+    private fun currentClock(): String =
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+}
