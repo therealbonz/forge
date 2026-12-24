@@ -6,6 +6,8 @@ Rails.application.routes.draw do
       get "health", to: "health#show"
       get "ping", to: "health#ping"
       get "state", to: "workspaces#state"
+      get "templates", to: "projects#templates"
+      post "projects/scaffold", to: "projects#scaffold"
 
       resources :runs, only: [:create]
       resources :agents, only: [:index, :update]

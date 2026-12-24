@@ -97,7 +97,18 @@
 
   function renderAll() {
     const ws = activeWorkspace();
-    $("top-project").textContent = ws.name || ws.id || "billing-api";
+    const wsSel = $("workspace-select");
+    if (wsSel) {
+      const list = state.workspaces.length ? state.workspaces : [ws];
+      wsSel.innerHTML = "";
+      list.forEach((w) => {
+        const opt = document.createElement("option");
+        opt.value = w.id;
+        opt.textContent = `${w.org ? w.org + "/" : ""}${w.name || w.id}`;
+        wsSel.appendChild(opt);
+      });
+      wsSel.value = ws.id || state.config.workspace_id;
+    }
     $("btn-runner-toggle").textContent = `Runner: ${state.config.runner === "local" ? "Local Ollama" : "VPS"}`;
     renderPipeline();
     renderChat();
@@ -688,6 +699,10 @@
         g.status = (m.status || "PENDING").toUpperCase();
         if (m.pr_url) g.prUrl = m.pr_url;
       }
+    } else if (m.event === "workspace_created" && m.workspace && m.workspace.id) {
+      const idx = state.workspaces.findIndex((w) => w.id === m.workspace.id);
+      if (idx >= 0) state.workspaces[idx] = m.workspace; else state.workspaces.unshift(m.workspace);
+      toast(`Workspace ready: ${m.workspace.org}/${m.workspace.name}`);
     } else if (m.event === "run_failed") {
       notifyDesktop("Forge Run Failed", m.error || "Unknown error");
       toast(`Run failed: ${m.error || "error"}`, 5000);
@@ -772,6 +787,52 @@
     document.querySelectorAll(".nav-item").forEach((b) => b.onclick = () => switchTab(b.dataset.tab));
     document.querySelectorAll(".subtab").forEach((b) => b.onclick = () => switchReviewSubtab(b.dataset.subtab));
     $("btn-refresh-state").onclick = fetchState;
+    $("workspace-select").onchange = async (e) => {
+      state.config.workspace_id = e.target.value;
+      await api("/desktop/config", { method: "POST", body: JSON.stringify(state.config) });
+      renderAll();
+    };
+    $("btn-new-project").onclick = () => $("scaffold-overlay").classList.remove("hidden");
+    $("scaf-cancel").onclick = () => $("scaffold-overlay").classList.add("hidden");
+    $("scaf-create").onclick = async () => {
+      const btn = $("scaf-create");
+      const prompt = $("scaf-prompt").value.trim();
+      const template = $("scaf-template").value;
+      const name = $("scaf-name").value.trim();
+      const isPrivate = $("scaf-private").checked;
+      if (!prompt && !name) { toast("Enter a repo name or prompt"); return; }
+      btn.disabled = true;
+      btn.textContent = "Scaffolding…";
+      try {
+        const { data } = await api("/proxy/api/v1/projects/scaffold", {
+          method: "POST",
+          body: JSON.stringify({
+            prompt: prompt || undefined,
+            template,
+            name: name || undefined,
+            private: isPrivate,
+          }),
+        });
+        if (data.workspace && data.workspace.id) {
+          const idx = state.workspaces.findIndex((w) => w.id === data.workspace.id);
+          if (idx >= 0) state.workspaces[idx] = data.workspace; else state.workspaces.unshift(data.workspace);
+          state.config.workspace_id = data.workspace.id;
+          await api("/desktop/config", { method: "POST", body: JSON.stringify(state.config) });
+        }
+        $("scaffold-overlay").classList.add("hidden");
+        $("scaf-prompt").value = "";
+        $("scaf-name").value = "";
+        renderAll();
+        if (data.repo && data.repo.full_name) $("repo-select").value = data.repo.full_name;
+        toast(`Created ${data.repo?.full_name || "repo"} (${data.files_created} files)`);
+        await fetchState();
+      } catch (e) {
+        toast(`Scaffold failed: ${e.message}`, 6000);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Create & Push Repo";
+      }
+    };
     $("cmd-mode-agent").onclick = () => {
       state.chatMode = "agent";
       $("cmd-mode-agent").classList.add("active");

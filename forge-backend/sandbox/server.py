@@ -359,6 +359,73 @@ def cleanup_workspace(workspace_id: str) -> dict:
     return {"workspace_id": cleaned, "deleted": True, "status": "cleaned"}
 
 
+def git_init_and_push(
+    workspace_id: str,
+    repo_full_name: str,
+    branch_name: str,
+    files: dict[str, str],
+    commit_message: str,
+    github_token: str,
+) -> dict:
+    if not (github_token or "").strip():
+        raise ValueError("GITHUB_TOKEN is required to push")
+    if not FULL_REPO_RE.match(repo_full_name or ""):
+        raise ValueError("Invalid repo_full_name (expected owner/repo)")
+    if not SAFE_BRANCH_RE.match(branch_name or "") or ".." in branch_name:
+        raise ValueError("Invalid branch_name")
+    if not isinstance(files, dict) or not files:
+        raise ValueError("files map must be non-empty")
+    if len(files) > 40:
+        raise ValueError("Too many scaffold files (max 40)")
+
+    import shutil
+
+    ws_dir = safe_workspace_dir(workspace_id)
+    repo_dir = ws_dir / "repo"
+    if repo_dir.exists():
+        shutil.rmtree(repo_dir)
+    repo_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        written = 0
+        for rel_path, content in files.items():
+            raw = str(content or "").encode("utf-8")
+            if len(raw) > MAX_FILE_BYTES:
+                raise ValueError(f"Scaffold file exceeds 64 KB: {rel_path}")
+            target = safe_repo_subpath(repo_dir, str(rel_path))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(raw)
+            written += 1
+
+        subprocess.run(["git", "init", "-b", branch_name], cwd=str(repo_dir), env=child_env(), check=True, capture_output=True, text=True, timeout=10)
+        subprocess.run(["git", "config", "user.name", "Forge Agent"], cwd=str(repo_dir), env=child_env(), check=True, timeout=5)
+        subprocess.run(["git", "config", "user.email", "agent@forge.therealbonz.com"], cwd=str(repo_dir), env=child_env(), check=True, timeout=5)
+        subprocess.run(["git", "add", "-A"], cwd=str(repo_dir), env=child_env(), check=True, timeout=10)
+
+        msg = (commit_message or "Initial scaffold by Forge").strip()[:200]
+        subprocess.run(["git", "commit", "-m", msg], cwd=str(repo_dir), env=child_env(), check=True, capture_output=True, text=True, timeout=15)
+        sha_proc = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(repo_dir), env=child_env(), capture_output=True, text=True, timeout=5)
+        sha = (sha_proc.stdout or "").strip()
+
+        url = f"https://github.com/{repo_full_name}.git"
+        subprocess.run(["git", "remote", "add", "origin", url], cwd=str(repo_dir), env=child_env(), check=True, capture_output=True, text=True, timeout=5)
+        push_proc = subprocess.run(
+            ["git", "push", "-u", "origin", branch_name],
+            cwd=str(repo_dir),
+            env=child_env(_github_auth_env(github_token)),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if push_proc.returncode != 0:
+            raise RuntimeError(_scrub(push_proc.stderr or push_proc.stdout or "git push failed", github_token))
+
+        return {"repo_full_name": repo_full_name, "branch": branch_name, "commit_sha": sha, "files_created": written, "status": "pushed"}
+    finally:
+        if ws_dir.exists() and WORKSPACES_ROOT in ws_dir.parents:
+            shutil.rmtree(ws_dir, ignore_errors=True)
+
+
 class SandboxHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         return
@@ -438,6 +505,16 @@ class SandboxHandler(BaseHTTPRequestHandler):
                     workspace_id=str(body["workspace_id"]),
                     branch_name=str(body["branch_name"]),
                     commit_message=str(body.get("commit_message", "Forge agent update")),
+                    github_token=str(body.get("github_token", "")),
+                )
+                self._send_json(200, result)
+            elif self.path == "/git/init-push":
+                result = git_init_and_push(
+                    workspace_id=str(body["workspace_id"]),
+                    repo_full_name=str(body["repo_full_name"]),
+                    branch_name=str(body.get("branch", "main")),
+                    files=body.get("files") or {},
+                    commit_message=str(body.get("commit_message", "Initial scaffold by Forge")),
                     github_token=str(body.get("github_token", "")),
                 )
                 self._send_json(200, result)

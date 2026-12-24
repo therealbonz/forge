@@ -53,6 +53,23 @@ class SandboxClient
     post_json("/workspace/cleanup", { workspace_id: workspace_id }, read_timeout: 15)
   end
 
+  def git_init_push(workspace_id:, repo_full_name:, branch:, files:, commit_message:, github_token:)
+    raise "GITHUB_TOKEN is required to push" if github_token.to_s.strip.empty?
+
+    post_json(
+      "/git/init-push",
+      {
+        workspace_id: workspace_id,
+        repo_full_name: repo_full_name,
+        branch: branch,
+        files: files,
+        commit_message: commit_message,
+        github_token: github_token
+      },
+      read_timeout: 45
+    )
+  end
+
   private
 
   def post_json(path, payload, read_timeout: 20)

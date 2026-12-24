@@ -77,6 +77,14 @@ class TestSandbox(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.cleanup_workspace(bad)
 
+    def test_git_init_and_push_guards(self):
+        with self.assertRaises(ValueError):
+            server.git_init_and_push("scaf-1", "owner/repo", "main", {"README.md": "hi"}, "init", "")
+        with self.assertRaises(ValueError):
+            server.git_init_and_push("scaf-1", "bad-repo", "main", {"README.md": "hi"}, "init", "tok")
+        with self.assertRaises(ValueError):
+            server.git_init_and_push("scaf-1", "owner/repo", "main", {}, "init", "tok")
+
 
 if __name__ == "__main__":
     unittest.main()

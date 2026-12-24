@@ -41,6 +41,7 @@ sealed interface BackendEvent {
     data class AgentUpdated(val agentId: String, val status: AgentStatus?, val autoMode: Boolean?) : BackendEvent
     data class PolicyUpdated(val policyId: String, val enabled: Boolean) : BackendEvent
     data class DiffNoteAdded(val fileId: String, val body: String) : BackendEvent
+    data class WorkspaceCreated(val workspace: ProjectWorkspace) : BackendEvent
     data class RunFailed(val runId: String, val error: String) : BackendEvent
 }
 
@@ -56,6 +57,7 @@ interface ForgeBackendClient {
     suspend fun fetchState(): BackendBootstrapState? = null
     suspend fun fetchGitHubRepoDetail(fullName: String): GitHubRepoDetail? = null
     suspend fun fetchAvailableModels(runner: ExecutionRunner): List<String> = emptyList()
+    suspend fun scaffoldProject(req: ScaffoldProjectRequest): ProjectWorkspace? = null
     suspend fun pingRunner(runner: ExecutionRunner): Int
     suspend fun startRun(
         workspaceId: String,
@@ -106,6 +108,36 @@ class DemoForgeBackendClient : ForgeBackendClient {
             ExecutionRunner.VPS -> 32 + (System.currentTimeMillis() % 14).toInt()
             ExecutionRunner.LOCAL -> 6 + (System.currentTimeMillis() % 6).toInt()
         }
+    }
+
+    override suspend fun scaffoldProject(req: ScaffoldProjectRequest): ProjectWorkspace {
+        val repoName = req.name?.trim()?.lowercase()?.replace(Regex("[^a-z0-9._-]+"), "-")?.trim('-')
+            ?.ifBlank { "demo-project" } ?: "demo-project"
+        val stack = when (req.template) {
+            "nextjs" -> "Next.js TS"
+            "go" -> "Go API"
+            "android" -> "Android Compose"
+            else -> "Rails 8 API"
+        }
+        return ProjectWorkspace(
+            id = repoName,
+            org = "demo",
+            name = repoName,
+            stack = stack,
+            branch = "main",
+            ciStatus = "passing",
+            repos = listOf(
+                RepoInfo(
+                    id = "demo/$repoName",
+                    fullName = "demo/$repoName",
+                    branch = "main",
+                    updatedAgo = "just now",
+                    ciPassing = true,
+                    files = listOf(RepoFileEntry("README.md", "240 B", "clean")),
+                    commits = listOf(RepoCommit("abc1234", "Initial $stack scaffold", "Forge Demo", "just now"))
+                )
+            )
+        )
     }
 
     override suspend fun executeShell(

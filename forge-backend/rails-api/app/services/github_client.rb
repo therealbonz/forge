@@ -159,6 +159,29 @@ class GithubClient
     )
   end
 
+  def create_repo(name:, description: "", private: true, auto_init: false)
+    raise "GITHUB_TOKEN is required to create repositories" unless token_configured?
+
+    res = post_json(
+      "/user/repos",
+      {
+        name: name,
+        description: description.to_s[0, 200],
+        private: private == true,
+        auto_init: auto_init == true
+      }
+    )
+    {
+      full_name: res["full_name"],
+      owner: res.dig("owner", "login"),
+      name: res["name"],
+      html_url: res["html_url"],
+      clone_url: res["clone_url"],
+      default_branch: res["default_branch"].presence || "main",
+      private: res["private"] == true
+    }
+  end
+
   def self.parse_patch_lines(patch_text)
     result = []
     old_ln = 0

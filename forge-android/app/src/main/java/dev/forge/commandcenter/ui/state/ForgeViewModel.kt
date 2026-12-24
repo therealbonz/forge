@@ -295,6 +295,17 @@ class ForgeViewModel(
                     )
                 }
             }
+            is BackendEvent.WorkspaceCreated -> {
+                _uiState.update { state ->
+                    val ws = event.workspace
+                    val nextProjects = if (state.projects.any { it.id == ws.id }) {
+                        state.projects.map { if (it.id == ws.id) ws else it }
+                    } else {
+                        listOf(ws) + state.projects
+                    }
+                    state.copy(projects = nextProjects)
+                }
+            }
             is BackendEvent.RunFailed -> {
                 notificationSink.onRunFailed(event.runId, event.error)
                 _uiState.update {
@@ -342,6 +353,54 @@ class ForgeViewModel(
                 showProjectSheet = false,
                 snackbarMessage = "Workspace: ${target.org}/${target.name}"
             )
+        }
+    }
+
+    fun setNewProjectSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(newProjectSheetVisible = visible, showProjectSheet = false) }
+    }
+
+    fun scaffoldNewProject(prompt: String, templateId: String?, name: String?, isPrivate: Boolean) {
+        _uiState.update { it.copy(isScaffolding = true) }
+        viewModelScope.launch {
+            try {
+                val req = dev.forge.commandcenter.data.ScaffoldProjectRequest(
+                    prompt = prompt.trim().ifBlank { null },
+                    template = templateId,
+                    name = name?.trim()?.ifBlank { null },
+                    isPrivate = isPrivate
+                )
+                val ws = activeClient.scaffoldProject(req)
+                if (ws != null) {
+                    val repoFull = ws.repos.firstOrNull()?.fullName
+                    _uiState.update { state ->
+                        val nextProjects = if (state.projects.any { it.id == ws.id }) {
+                            state.projects.map { if (it.id == ws.id) ws else it }
+                        } else {
+                            listOf(ws) + state.projects
+                        }
+                        state.copy(
+                            projects = nextProjects,
+                            activeProjectId = ws.id,
+                            selectedCommandRepo = repoFull,
+                            newProjectSheetVisible = false,
+                            isScaffolding = false,
+                            snackbarMessage = "Created ${ws.org}/${ws.name} (${ws.stack})"
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(isScaffolding = false, snackbarMessage = "Scaffold returned empty workspace")
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isScaffolding = false,
+                        snackbarMessage = "Scaffold failed: ${e.message ?: "error"}"
+                    )
+                }
+            }
         }
     }
 

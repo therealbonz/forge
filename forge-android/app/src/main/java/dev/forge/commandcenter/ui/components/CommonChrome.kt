@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Hub
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.rounded.Source
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -240,6 +242,7 @@ fun WorkspacePickerSheet(
     projects: List<ProjectWorkspace>,
     activeProjectId: String,
     onSelectProject: (String) -> Unit,
+    onNewProject: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sem = LocalForgeColors.current
@@ -317,6 +320,15 @@ fun WorkspacePickerSheet(
                         )
                     }
                 }
+            }
+            Button(
+                onClick = onNewProject,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("New Project from Template")
             }
         }
     }

@@ -241,6 +241,21 @@ data class FtpFilePreview(
     val content: String
 )
 
+data class ProjectTemplateInfo(
+    val id: String,
+    val label: String,
+    val stack: String,
+    val description: String
+)
+
+data class ScaffoldProjectRequest(
+    val prompt: String? = null,
+    val template: String? = null,
+    val name: String? = null,
+    val description: String? = null,
+    val isPrivate: Boolean = true
+)
+
 data class ForgeUiState(
     val currentTab: NavTab = NavTab.COMMAND,
     val shellSubTab: ShellSubTab = ShellSubTab.TERMINAL,
@@ -253,6 +268,14 @@ data class ForgeUiState(
     val projects: List<ProjectWorkspace> = DemoFixtures.projects,
     val activeProjectId: String = DemoFixtures.projects.first().id,
     val showProjectSheet: Boolean = false,
+    val newProjectSheetVisible: Boolean = false,
+    val isScaffolding: Boolean = false,
+    val templates: List<ProjectTemplateInfo> = listOf(
+        ProjectTemplateInfo("rails", "Rails 8 API", "Ruby 3.2 · Rails 8", "Minimal JSON API with /health and Dockerfile"),
+        ProjectTemplateInfo("nextjs", "Next.js TS", "Next.js 15 · TS", "App Router starter with /api/health route"),
+        ProjectTemplateInfo("go", "Go API", "Go 1.24 · net/http", "Zero-dependency HTTP server + test + Dockerfile"),
+        ProjectTemplateInfo("android", "Android Compose", "Kotlin · Material 3", "Jetpack Compose Gradle Kotlin DSL starter")
+    ),
     val pipeline: List<PipelineStep> = DemoFixtures.initialPipeline,
     val isOrchestrating: Boolean = false,
     val messages: List<ChatMessage> = DemoFixtures.initialMessages,

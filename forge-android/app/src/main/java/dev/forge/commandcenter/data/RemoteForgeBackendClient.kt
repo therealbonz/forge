@@ -112,6 +112,24 @@ class RemoteForgeBackendClient(
         }
     }
 
+    override suspend fun scaffoldProject(req: ScaffoldProjectRequest): ProjectWorkspace? = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("private", req.isPrivate)
+        req.prompt?.takeIf { it.isNotBlank() }?.let { body.put("prompt", it.trim()) }
+        req.template?.takeIf { it.isNotBlank() }?.let { body.put("template", it.trim()) }
+        req.name?.takeIf { it.isNotBlank() }?.let { body.put("name", it.trim()) }
+        req.description?.takeIf { it.isNotBlank() }?.let { body.put("description", it.trim()) }
+        val httpReq = requestBuilder("/api/v1/projects/scaffold")
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        httpClient.newCall(httpReq).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            val json = JSONObject(raw.ifBlank { "{}" })
+            if (!res.isSuccessful) error(json.optString("error", "HTTP ${res.code}"))
+            val wsObj = json.optJSONObject("workspace") ?: return@withContext null
+            parseWorkspaces(JSONArray().put(wsObj)).firstOrNull()
+        }
+    }
+
     override suspend fun pingRunner(runner: ExecutionRunner): Int = withContext(Dispatchers.IO) {
         val key = if (runner == ExecutionRunner.LOCAL) "local" else "vps"
         val started = System.nanoTime()
@@ -478,6 +496,12 @@ class RemoteForgeBackendClient(
                     fileId = msg.optString("file_id"),
                     body = msg.optString("body")
                 )
+                "workspace_created" -> {
+                    val wsObj = msg.optJSONObject("workspace") ?: return null
+                    parseWorkspaces(JSONArray().put(wsObj)).firstOrNull()?.let {
+                        BackendEvent.WorkspaceCreated(it)
+                    }
+                }
                 "run_failed" -> BackendEvent.RunFailed(
                     runId = msg.optString("run_id"),
                     error = msg.optString("error", "Run failed")

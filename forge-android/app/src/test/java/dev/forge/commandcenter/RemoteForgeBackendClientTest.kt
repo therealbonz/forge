@@ -174,4 +174,27 @@ class RemoteForgeBackendClientTest {
         assertEquals("apr-run-99", ev.approvalGate?.id)
         assertEquals("apr-run-99", ev.message.approvalId)
     }
+
+    @Test
+    fun parsesWorkspaceCreatedBroadcastEvent() {
+        val frame = """
+            {
+              "message": {
+                "event": "workspace_created",
+                "workspace": {
+                  "id": "pulse-api",
+                  "org": "therealbonz",
+                  "name": "pulse-api",
+                  "stack": "Go API",
+                  "branch": "main",
+                  "ciStatus": "passing",
+                  "repos": [{"id":"therealbonz/pulse-api","fullName":"therealbonz/pulse-api","branch":"main","updatedAgo":"just now","ciPassing":true,"files":[],"commits":[]}]
+                }
+              }
+            }
+        """.trimIndent()
+        val ev = RemoteForgeBackendClient.parseActionCableEvent(frame) as BackendEvent.WorkspaceCreated
+        assertEquals("pulse-api", ev.workspace.id)
+        assertEquals("Go API", ev.workspace.stack)
+    }
 }

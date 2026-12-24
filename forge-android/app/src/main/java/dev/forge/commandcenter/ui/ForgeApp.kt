@@ -19,6 +19,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.forge.commandcenter.data.NavTab
 import dev.forge.commandcenter.ui.components.ForgeBottomBar
 import dev.forge.commandcenter.ui.components.ForgeTopBar
+import dev.forge.commandcenter.ui.components.NewProjectSheet
 import dev.forge.commandcenter.ui.components.VoiceCommandSheet
 import dev.forge.commandcenter.ui.components.WorkspacePickerSheet
 import dev.forge.commandcenter.ui.screens.AgentsScreen
@@ -193,7 +194,17 @@ fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
             projects = state.projects,
             activeProjectId = state.activeProjectId,
             onSelectProject = viewModel::selectProject,
+            onNewProject = { viewModel.setNewProjectSheetVisible(true) },
             onDismiss = { viewModel.setProjectSheetVisible(false) }
+        )
+    }
+
+    if (state.newProjectSheetVisible) {
+        NewProjectSheet(
+            templates = state.templates,
+            isScaffolding = state.isScaffolding,
+            onCreate = viewModel::scaffoldNewProject,
+            onDismiss = { viewModel.setNewProjectSheetVisible(false) }
         )
     }
 
