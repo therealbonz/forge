@@ -1,31 +1,14 @@
-# Forge — AI Developer Command Center
+# Forge Project
 
-Monorepo containing the **Forge Android app** and **Forge backend** (Rails 8 API + ActionCable WebSockets + Sidekiq + Python FastAPI orchestrator).
+## Overview
+Forge is a comprehensive tool for managing and interacting with various backend services and infrastructure.
 
-## Layout
+## Next Steps
+1. **Backend Integration**: Implement the backend client to handle API requests and data synchronization.
+2. **Frontend Development**: Develop the user interface components for the main screens and features.
+3. **Testing**: Write unit and integration tests for the backend and frontend components.
+4. **Documentation**: Create detailed documentation for the project, including setup instructions and API references.
+5. **Deployment**: Set up deployment pipelines for both the Android app and the backend service.
 
-- [`forge-android/`](./forge-android) — Kotlin + Jetpack Compose (Material 3) Android app with OkHttp REST + ActionCable WebSocket streaming, voice input, multi-agent controls, diff/approval gates, and a guarded shell.
-- [`forge-backend/`](./forge-backend) — Docker Compose stack with:
-  - `rails-api` (Rails 8 API + ActionCable on `:3000` / `/cable`)
-  - `sidekiq` (async job runner dispatching runs to Python)
-  - `orchestrator` (Python 3.12 FastAPI multi-agent pipeline on `:8001`)
-  - `postgres` (PostgreSQL 16)
-  - `redis` (Redis 7)
-
-## Quick start
-
-```bash
-# 1. Start backend stack
-cd forge-backend
-cp .env.example .env
-docker compose up --build
-
-# 2. Build Android APK
-cd ../forge-android
-./gradlew testDebugUnitTest assembleDebug
-```
-
-Open the Android app's **Infra** tab, switch to **Rails API**, and point it at:
-- Android emulator: `http://10.0.2.2:3000`
-- Physical phone on same Wi-Fi: `http://<your-computer-lan-ip>:3000`
-- Token: `dev-client-token` (or your `FORGE_API_TOKEN` from `.env`)
+## Contributing
+Contributions are welcome! Please read our [CONTRIBUTING.md](CONTRIBUTING.md) for details on how to contribute to the project.
