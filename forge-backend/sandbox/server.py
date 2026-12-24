@@ -359,6 +359,21 @@ def cleanup_workspace(workspace_id: str) -> dict:
     return {"workspace_id": cleaned, "deleted": True, "status": "cleaned"}
 
 
+def git_repo_status(workspace_id: str) -> dict:
+    repo_dir = safe_workspace_dir(workspace_id) / "repo"
+    if not (repo_dir / ".git").exists():
+        return {"exists": False, "branch": None, "base_branch": None, "files": [], "changed_files": []}
+    br = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(repo_dir), env=child_env(), capture_output=True, text=True, timeout=5)
+    st = subprocess.run(["git", "status", "--porcelain"], cwd=str(repo_dir), env=child_env(), capture_output=True, text=True, timeout=10)
+    changed = [ln[3:].strip() for ln in (st.stdout or "").splitlines() if len(ln) > 3]
+    return {
+        "exists": True,
+        "branch": (br.stdout or "").strip(),
+        "files": list_repo_files(repo_dir),
+        "changed_files": changed[:20],
+    }
+
+
 def git_init_and_push(
     workspace_id: str,
     repo_full_name: str,
@@ -499,6 +514,9 @@ class SandboxHandler(BaseHTTPRequestHandler):
                 self._send_json(200, result)
             elif self.path == "/git/diff":
                 result = git_diff_repo(workspace_id=str(body["workspace_id"]))
+                self._send_json(200, result)
+            elif self.path == "/git/status":
+                result = git_repo_status(workspace_id=str(body["workspace_id"]))
                 self._send_json(200, result)
             elif self.path == "/git/push":
                 result = git_commit_and_push(

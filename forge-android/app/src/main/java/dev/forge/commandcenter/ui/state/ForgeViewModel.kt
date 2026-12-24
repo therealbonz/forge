@@ -728,6 +728,29 @@ class ForgeViewModel(
         }
     }
 
+    fun reviseApproval(approvalId: String, feedback: String) {
+        val trimmed = feedback.trim()
+        if (trimmed.isEmpty()) return
+        if (_uiState.value.backendMode != BackendMode.REMOTE) {
+            _uiState.update { it.copy(snackbarMessage = "Queued demo revision: $trimmed") }
+            return
+        }
+        val model = _uiState.value.selectedModel
+        _uiState.update { it.copy(isOrchestrating = true, snackbarMessage = "Revising branch with your feedback…") }
+        viewModelScope.launch {
+            try {
+                remoteClient.reviseApproval(approvalId, trimmed, model)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isOrchestrating = false,
+                        snackbarMessage = "Revise failed: ${e.message ?: "unknown error"}"
+                    )
+                }
+            }
+        }
+    }
+
     private fun applyApprovalStatus(approvalId: String, approve: Boolean, prUrl: String? = null) {
         _uiState.update { state ->
             var title = ""

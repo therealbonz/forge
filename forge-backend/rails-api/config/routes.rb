@@ -15,6 +15,7 @@ Rails.application.routes.draw do
       resources :approvals, only: [:index] do
         member do
           post :resolve
+          post :revise
         end
       end
 

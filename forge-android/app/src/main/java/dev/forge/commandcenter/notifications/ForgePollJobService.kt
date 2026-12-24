@@ -80,6 +80,7 @@ class ForgePollJobService : JobService() {
             )
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setPeriodic(INTERVAL_MS)
+                .setPersisted(true)
                 .build()
             runCatching { scheduler.schedule(info) }
         }

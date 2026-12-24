@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -33,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +68,7 @@ fun ReviewScreen(
     biometricPolicyEnabled: Boolean = true,
     onSelectReviewTab: (ReviewTab) -> Unit,
     onResolveApproval: (String, Boolean) -> Unit,
+    onReviseApproval: (String, String) -> Unit = { _, _ -> },
     onSelectDiffFile: (String) -> Unit,
     onAddReviewNote: (String) -> Unit,
     onSelectRepo: (String?) -> Unit,
@@ -73,6 +76,8 @@ fun ReviewScreen(
 ) {
     val sem = LocalForgeColors.current
     var draftNote by remember { mutableStateOf("") }
+    var reviseTarget by remember { mutableStateOf<ApprovalGate?>(null) }
+    var reviseFeedback by remember { mutableStateOf("") }
 
     Column(
         modifier = modifier
@@ -129,7 +134,11 @@ fun ReviewScreen(
                             gate = gate,
                             requiresBiometric = biometricPolicyEnabled && gate.risk == RiskLevel.HIGH,
                             onApprove = { onResolveApproval(gate.id, true) },
-                            onReject = { onResolveApproval(gate.id, false) }
+                            onReject = { onResolveApproval(gate.id, false) },
+                            onRevise = {
+                                reviseTarget = gate
+                                reviseFeedback = ""
+                            }
                         )
                     }
                 }
@@ -267,6 +276,64 @@ fun ReviewScreen(
             }
         }
     }
+
+    reviseTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { reviseTarget = null },
+            title = { Text("Revise on Same Branch") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Feedback will be sent back to the Coding Agent on this gate's branch without discarding prior edits.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Fix failing tests", "Keep diff minimal", "Add unit tests").forEach { hint ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .border(1.dp, sem.hairline, RoundedCornerShape(999.dp))
+                                    .clickable { reviseFeedback = hint }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(hint, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = reviseFeedback,
+                        onValueChange = { reviseFeedback = it },
+                        placeholder = { Text("e.g. Shorten README and add curl example") },
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val fb = reviseFeedback.trim()
+                        if (fb.isNotEmpty()) {
+                            onReviseApproval(target.id, fb)
+                            reviseTarget = null
+                        }
+                    },
+                    enabled = reviseFeedback.isNotBlank()
+                ) { Text("Send Revision") }
+            },
+            dismissButton = {
+                TextButton(onClick = { reviseTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -274,7 +341,8 @@ private fun ApprovalGateCard(
     gate: ApprovalGate,
     requiresBiometric: Boolean,
     onApprove: () -> Unit,
-    onReject: () -> Unit
+    onReject: () -> Unit,
+    onRevise: () -> Unit = {}
 ) {
     val sem = LocalForgeColors.current
     val (badgeBg, badgeFg, badgeText) = when (gate.status) {
@@ -351,7 +419,12 @@ private fun ApprovalGateCard(
                     }
                     Text("Approve")
                 }
-                OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                if (gate.canRevise) {
+                    OutlinedButton(onClick = onRevise, shape = RoundedCornerShape(12.dp)) {
+                        Text("Revise")
+                    }
+                }
+                OutlinedButton(onClick = onReject, shape = RoundedCornerShape(12.dp)) {
                     Text("Reject", color = sem.danger)
                 }
             }

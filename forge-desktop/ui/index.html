@@ -190,6 +190,9 @@
               <button id="btn-save-connect" class="btn-primary">Save &amp; Connect</button>
               <button id="btn-enable-notif" class="btn-subtle">Enable Desktop Alerts</button>
             </div>
+            <label class="toggle-inline mt">
+              <input id="chk-autostart" type="checkbox" /> Run in background on Windows startup (system tray)
+            </label>
             <div id="cfg-path" class="muted tiny mt"></div>
           </div>
 
@@ -254,6 +257,27 @@
       <div class="row gap right">
         <button id="scaf-cancel" class="btn-subtle">Cancel</button>
         <button id="scaf-create" class="btn-primary">Create &amp; Push Repo</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Revise gate modal -->
+  <div id="revise-overlay" class="modal-overlay hidden">
+    <div class="modal">
+      <h3>Revise Branch with Feedback</h3>
+      <p id="revise-subtitle" class="muted tiny">Sends your instructions back to Ollama on the same branch without starting over.</p>
+      <div class="quick-chips" style="padding:0 0 10px 0;border:none;">
+        <button type="button" class="qchip" data-revise-hint="Fix failing tests">Fix failing tests</button>
+        <button type="button" class="qchip" data-revise-hint="Keep diff minimal">Keep diff minimal</button>
+        <button type="button" class="qchip" data-revise-hint="Add unit tests">Add unit tests</button>
+      </div>
+      <label class="field">
+        <span>What should Forge change?</span>
+        <textarea id="revise-feedback" rows="3" placeholder="e.g. Shorten the helper function and add error handling"></textarea>
+      </label>
+      <div class="row gap right">
+        <button id="revise-cancel" class="btn-subtle">Cancel</button>
+        <button id="revise-send" class="btn-primary">Send Revision</button>
       </div>
     </div>
   </div>

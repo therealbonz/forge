@@ -69,6 +69,7 @@ func (s *appServer) routes() http.Handler {
 	mux.HandleFunc("/desktop/ollama", s.handleOllamaTags)
 	mux.HandleFunc("/desktop/ollama/chat", s.handleOllamaChat)
 	mux.HandleFunc("/desktop/open-url", s.handleOpenURL)
+	mux.HandleFunc("/desktop/autostart", s.handleAutoStart)
 	mux.HandleFunc("/desktop/shell/local", s.handleLocalShell)
 	mux.HandleFunc("/desktop/info", s.handleInfo)
 	mux.HandleFunc("/desktop/quit", s.handleQuit)
@@ -237,6 +238,64 @@ func (s *appServer) handleOpenURL(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = cmd.Start()
 	writeJSON(w, http.StatusOK, map[string]any{"opened": target})
+}
+
+const winRunRegKey = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+const winRunRegName = "ForgeCommandCenter"
+
+func isAutoStartEnabled() bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	err := exec.Command("reg", "query", winRunRegKey, "/v", winRunRegName).Run()
+	return err == nil
+}
+
+func setAutoStartEnabled(enabled bool) error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	if !enabled {
+		_ = exec.Command("reg", "delete", winRunRegKey, "/v", winRunRegName, "/f").Run()
+		return nil
+	}
+	exePath, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmdVal := fmt.Sprintf("\"%s\" --minimized", exePath)
+	return exec.Command("reg", "add", winRunRegKey, "/v", winRunRegName, "/t", "REG_SZ", "/d", cmdVal, "/f").Run()
+}
+
+func (s *appServer) handleAutoStart(w http.ResponseWriter, r *http.Request) {
+	if !s.requireNonce(w, r) {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{
+			"supported": runtime.GOOS == "windows",
+			"enabled":   isAutoStartEnabled(),
+		})
+	case http.MethodPost:
+		var req struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
+			return
+		}
+		if err := setAutoStartEnabled(req.Enabled); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"supported": runtime.GOOS == "windows",
+			"enabled":   isAutoStartEnabled(),
+		})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+	}
 }
 
 func (s *appServer) handleOllamaChat(w http.ResponseWriter, r *http.Request) {
@@ -518,6 +577,7 @@ func launchDesktopWindow(appURL string) *exec.Cmd {
 func main() {
 	portFlag := flag.Int("port", 0, "loopback port (0 = auto)")
 	noBrowser := flag.Bool("no-browser", false, "do not auto-launch browser window")
+	minimized := flag.Bool("minimized", false, "start quietly in system tray without opening window")
 	flag.Parse()
 
 	cfgPath, err := configFilePath()
@@ -561,15 +621,17 @@ func main() {
 			)
 			defer stopTray()
 		}
-		cmd := launchDesktopWindow(appURL)
-		if cmd != nil && runtime.GOOS != "windows" {
-			go func() {
-				started := time.Now()
-				_ = cmd.Wait()
-				if time.Since(started) > 2*time.Second {
-					srv.quitOnce.Do(func() { close(srv.quitCh) })
-				}
-			}()
+		if !*minimized || runtime.GOOS != "windows" {
+			cmd := launchDesktopWindow(appURL)
+			if cmd != nil && runtime.GOOS != "windows" {
+				go func() {
+					started := time.Now()
+					_ = cmd.Wait()
+					if time.Since(started) > 2*time.Second {
+						srv.quitOnce.Do(func() { close(srv.quitCh) })
+					}
+				}()
+			}
 		}
 	} else {
 		fmt.Printf("Forge Desktop listening on %s\n", appURL)

@@ -147,6 +147,87 @@ module Api
         render json: { id: gate.id, status: gate.status.upcase, title: gate.title }
       end
 
+      def revise
+        gate = ApprovalGate.find(params[:id])
+        feedback = params[:feedback].to_s.strip
+        if feedback.empty?
+          return render json: { error: "Provide feedback describing what to revise." }, status: :unprocessable_entity
+        end
+        unless gate.meta.is_a?(Hash) && gate.meta["repo_full_name"].present? && gate.meta["branch_name"].present?
+          return render json: { error: "This gate does not have a revisable Git branch." }, status: :unprocessable_entity
+        end
+
+        source_run_id = gate.meta["run_id"].presence || gate.id.delete_prefix("apr-")
+        original_run = AgentRun.find_by(id: source_run_id)
+        workspace = Workspace.find_by(id: gate.workspace_id) || Workspace.first!
+        raw_model = params[:model_override].to_s.strip
+        model_override = raw_model.match?(%r{\A[a-zA-Z0-9._:/-]{1,80}\z}) ? raw_model : original_run&.model_override
+        runner = params[:runner].to_s == "vps" ? "vps" : (params[:runner].to_s == "local" ? "local" : (original_run&.runner || "local"))
+        now_label = Time.current.strftime("%H:%M")
+
+        run = AgentRun.create!(
+          id: "run-#{SecureRandom.hex(6)}",
+          workspace: workspace,
+          prompt: original_run&.prompt.presence || gate.summary,
+          via: "Revise",
+          runner: runner,
+          model_override: model_override,
+          repo_full_name: gate.meta["repo_full_name"],
+          base_branch: gate.meta["base_branch"].presence || "main",
+          branch_name: gate.meta["branch_name"],
+          status: "queued",
+          pipeline: [
+            { id: "pm", label: "PM", status: "done" },
+            { id: "coder", label: "Coding", status: "running" },
+            { id: "tester", label: "Testing", status: "pending" },
+            { id: "security", label: "Security", status: "pending" }
+          ]
+        )
+
+        gate.update!(status: "pending")
+
+        user_msg = ChatMessage.create!(
+          id: "rev-#{SecureRandom.hex(5)}",
+          workspace: workspace,
+          is_user: true,
+          sender_label: "You",
+          text: "Revise #{gate.meta['branch_name']}: #{feedback}",
+          timestamp_label: now_label,
+          via: "Revise"
+        )
+
+        broadcast_event(
+          event: "run_created",
+          run_id: run.id,
+          workspace_id: workspace.id,
+          pipeline: run.pipeline,
+          message: {
+            id: user_msg.id,
+            isUser: true,
+            senderLabel: "You",
+            text: user_msg.text,
+            timestamp: now_label,
+            via: "Revise"
+          }
+        )
+
+        DispatchRunJob.perform_later(
+          run.id,
+          {
+            "revise_feedback" => feedback,
+            "existing_branch" => gate.meta["branch_name"],
+            "source_run_id" => source_run_id
+          }
+        )
+
+        render json: {
+          run_id: run.id,
+          approval_id: gate.id,
+          branch_name: gate.meta["branch_name"],
+          status: "queued"
+        }, status: :accepted
+      end
+
       private
 
       def safe_cleanup_workspace(run_id)

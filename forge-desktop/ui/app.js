@@ -324,11 +324,23 @@
             run();
           }
         };
+        actions.appendChild(appBtn);
+        if (g.canRevise || /git push origin forge\//.test(g.commandPreview || "")) {
+          const revBtn = document.createElement("button");
+          revBtn.className = "btn-subtle";
+          revBtn.textContent = "Revise";
+          revBtn.onclick = () => {
+            state._reviseGateId = g.id;
+            $("revise-subtitle").textContent = `Revising: ${g.title}`;
+            $("revise-feedback").value = "";
+            $("revise-overlay").classList.remove("hidden");
+          };
+          actions.appendChild(revBtn);
+        }
         const rejBtn = document.createElement("button");
         rejBtn.className = "btn-danger";
         rejBtn.textContent = "Reject";
         rejBtn.onclick = () => resolveApproval(g.id, false);
-        actions.appendChild(appBtn);
         actions.appendChild(rejBtn);
       }
       if (actions.children.length) card.appendChild(actions);
@@ -794,6 +806,27 @@
     };
     $("btn-new-project").onclick = () => $("scaffold-overlay").classList.remove("hidden");
     $("scaf-cancel").onclick = () => $("scaffold-overlay").classList.add("hidden");
+    $("revise-cancel").onclick = () => $("revise-overlay").classList.add("hidden");
+    document.querySelectorAll("[data-revise-hint]").forEach((chip) => {
+      chip.onclick = () => { $("revise-feedback").value = chip.dataset.reviseHint; };
+    });
+    $("revise-send").onclick = async () => {
+      const gateId = state._reviseGateId;
+      const feedback = $("revise-feedback").value.trim();
+      if (!gateId || !feedback) { toast("Enter revision feedback"); return; }
+      try {
+        const chosenModel = $("model-select").value || state.selectedModel || undefined;
+        await api(`/proxy/api/v1/approvals/${encodeURIComponent(gateId)}/revise`, {
+          method: "POST",
+          body: JSON.stringify({ feedback, model_override: chosenModel }),
+        });
+        $("revise-overlay").classList.add("hidden");
+        toast("Revision queued on existing branch…");
+        switchTab("command");
+      } catch (e) {
+        toast(`Revise failed: ${e.message}`, 5000);
+      }
+    };
     $("scaf-create").onclick = async () => {
       const btn = $("scaf-create");
       const prompt = $("scaf-prompt").value.trim();
@@ -930,6 +963,19 @@
       const p = await Notification.requestPermission();
       toast(`Desktop notifications: ${p}`);
     };
+    $("chk-autostart").onchange = async (e) => {
+      try {
+        const { data } = await api("/desktop/autostart", {
+          method: "POST",
+          body: JSON.stringify({ enabled: e.target.checked }),
+        });
+        e.target.checked = !!data.enabled;
+        toast(data.enabled ? "Forge will start minimized in tray on Windows login" : "Removed from Windows startup");
+      } catch (err) {
+        toast(`Startup toggle failed: ${err.message}`);
+        e.target.checked = !e.target.checked;
+      }
+    };
     $("btn-ping-vps").onclick = async () => {
       const { data } = await api("/proxy/api/v1/ping?runner=vps");
       $("ping-results").textContent = `VPS runner: ${data.model || "ok"} (${data.latency_ms} ms)`;
@@ -957,6 +1003,11 @@
     $("ftp-tls").checked = cfg.ftp_tls !== false;
     const { data: info } = await api("/desktop/info");
     $("cfg-path").textContent = `Config saved at: ${info.cfg_path} (${info.os}/${info.arch})`;
+    try {
+      const { data: auto } = await api("/desktop/autostart");
+      $("chk-autostart").checked = !!auto.enabled;
+      if (!auto.supported) $("chk-autostart").disabled = true;
+    } catch {}
     renderAll();
     if (cfg.api_token) {
       await fetchState();

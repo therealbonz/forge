@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-forge}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forge_dev_password}
@@ -17,6 +18,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     ports:
       - "6379:6379"
     volumes:
@@ -29,6 +31,7 @@ services:
 
   orchestrator:
     build: ./orchestrator
+    restart: unless-stopped
     environment:
       FORGE_INTERNAL_TOKEN: ${FORGE_INTERNAL_TOKEN:-dev-internal-token}
       FORGE_STEP_DELAY_SECONDS: ${FORGE_STEP_DELAY_SECONDS:-0.65}
@@ -46,6 +49,7 @@ services:
 
   sandbox:
     build: ./sandbox
+    restart: unless-stopped
     environment:
       FORGE_INTERNAL_TOKEN: ${FORGE_INTERNAL_TOKEN:-dev-internal-token}
       FORGE_WORKSPACES_ROOT: /workspaces
@@ -59,6 +63,7 @@ services:
 
   rails-api:
     build: ./rails-api
+    restart: unless-stopped
     command: bash -c "bundle exec rails db:prepare && bundle exec rails db:seed && bundle exec puma -C config/puma.rb"
     environment:
       RAILS_ENV: development
@@ -87,6 +92,7 @@ services:
 
   sidekiq:
     build: ./rails-api
+    restart: unless-stopped
     command: bundle exec sidekiq -C config/sidekiq.yml
     environment:
       RAILS_ENV: development

@@ -55,11 +55,12 @@ module Api
 
       def serialize_approval(g)
         pr_url = g.meta.is_a?(Hash) ? g.meta["pr_url"] : nil
+        can_revise = g.meta.is_a?(Hash) && g.meta["branch_name"].present? && g.meta["repo_full_name"].present?
         {
           id: g.id, workspaceId: g.workspace_id, title: g.title, summary: g.summary,
           agentName: g.agent_name, risk: g.risk.upcase, status: g.status.upcase,
           fileCount: g.file_count, checksSummary: g.checks_summary,
-          commandPreview: g.command_preview, prUrl: pr_url
+          commandPreview: g.command_preview, prUrl: pr_url, canRevise: can_revise
         }
       end
 

@@ -65,7 +65,8 @@ data class ApprovalGate(
     val fileCount: Int,
     val checksSummary: String,
     val commandPreview: String,
-    val prUrl: String? = null
+    val prUrl: String? = null,
+    val canRevise: Boolean = false
 )
 
 data class ChatStep(

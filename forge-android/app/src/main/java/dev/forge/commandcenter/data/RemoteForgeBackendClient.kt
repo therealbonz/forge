@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -32,24 +33,36 @@ class RemoteForgeBackendClient(
 
     private var baseUrl: String = "http://10.0.2.2:3000"
     private var apiToken: String = "dev-client-token"
+    private var activeWorkspaceId: String = "billing-api"
     private var socket: WebSocket? = null
+    private val reconnectScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    @Volatile private var shouldReconnect: Boolean = false
+    @Volatile private var reconnectAttempt: Int = 0
+    private var reconnectJob: kotlinx.coroutines.Job? = null
 
     override suspend fun connect(baseUrl: String, token: String, workspaceId: String) {
         this.baseUrl = baseUrl.trim().trimEnd('/')
         this.apiToken = token.trim()
+        this.activeWorkspaceId = workspaceId
         disconnect()
+        shouldReconnect = true
+        reconnectAttempt = 0
+        openSocket()
+    }
 
+    private fun openSocket() {
         _events.tryEmit(BackendEvent.ConnectionChanged(ConnectionStatus.CONNECTING))
 
         val wsUrl = toCableUrl(this.baseUrl, this.apiToken)
         val req = Request.Builder().url(wsUrl).build()
         val identifier = JSONObject()
             .put("channel", "CommandChannel")
-            .put("workspace_id", workspaceId)
+            .put("workspace_id", activeWorkspaceId)
             .toString()
 
         socket = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                reconnectAttempt = 0
                 val subscribe = JSONObject()
                     .put("command", "subscribe")
                     .put("identifier", identifier)
@@ -66,15 +79,33 @@ class RemoteForgeBackendClient(
                 _events.tryEmit(
                     BackendEvent.ConnectionChanged(ConnectionStatus.ERROR, t.message ?: "WebSocket error")
                 )
+                scheduleReconnect()
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 _events.tryEmit(BackendEvent.ConnectionChanged(ConnectionStatus.OFFLINE, reason))
+                if (code != 1000) scheduleReconnect()
             }
         })
     }
 
+    private fun scheduleReconnect() {
+        if (!shouldReconnect) return
+        if (reconnectJob?.isActive == true) return
+        val delayMs = (1_000L shl reconnectAttempt.coerceAtMost(5)).coerceAtMost(30_000L)
+        reconnectAttempt += 1
+        reconnectJob = reconnectScope.launch {
+            kotlinx.coroutines.delay(delayMs)
+            if (shouldReconnect) {
+                openSocket()
+            }
+        }
+    }
+
     override fun disconnect() {
+        shouldReconnect = false
+        reconnectJob?.cancel()
+        reconnectJob = null
         socket?.close(1000, "Client disconnect")
         socket = null
     }
@@ -174,6 +205,28 @@ class RemoteForgeBackendClient(
     override suspend fun resolveApproval(approvalId: String, approve: Boolean): Unit = withContext(Dispatchers.IO) {
         val body = JSONObject().put("approve", approve)
         val req = requestBuilder("/api/v1/approvals/$approvalId/resolve")
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) {
+                val err = runCatching {
+                    JSONObject(res.body?.string().orEmpty()).optString("error")
+                }.getOrNull().orEmpty()
+                error(err.ifBlank { "HTTP ${res.code}" })
+            }
+        }
+    }
+
+    override suspend fun reviseApproval(
+        approvalId: String,
+        feedback: String,
+        modelOverride: String?
+    ): Unit = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("feedback", feedback.trim())
+        if (!modelOverride.isNullOrBlank()) {
+            body.put("model_override", modelOverride.trim())
+        }
+        val req = requestBuilder("/api/v1/approvals/$approvalId/revise")
             .post(body.toString().toRequestBody(JSON_MEDIA))
             .build()
         httpClient.newCall(req).execute().use { res ->
@@ -610,7 +663,9 @@ class RemoteForgeBackendClient(
             fileCount = g.optInt("fileCount", 1),
             checksSummary = g.optString("checksSummary"),
             commandPreview = g.optString("commandPreview"),
-            prUrl = g.optString("prUrl").takeIf { it.isNotBlank() }
+            prUrl = g.optString("prUrl").takeIf { it.isNotBlank() },
+            canRevise = if (g.has("canRevise")) g.optBoolean("canRevise", false)
+            else g.optString("commandPreview").contains("git push origin forge/")
         )
 
         private fun parsePolicies(arr: JSONArray?): List<SecurityPolicy> {

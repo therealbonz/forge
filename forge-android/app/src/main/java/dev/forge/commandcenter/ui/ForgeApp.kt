@@ -133,6 +133,7 @@ fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
                         if (approve) approveWithOptionalBiometric(id)
                         else viewModel.resolveApproval(id, approve = false)
                     },
+                    onReviseApproval = viewModel::reviseApproval,
                     onSelectDiffFile = viewModel::selectDiffFile,
                     onAddReviewNote = viewModel::addDiffReviewNote,
                     onSelectRepo = viewModel::selectRepo

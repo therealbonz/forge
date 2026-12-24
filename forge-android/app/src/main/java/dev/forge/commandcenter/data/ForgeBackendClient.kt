@@ -68,6 +68,7 @@ interface ForgeBackendClient {
         modelOverride: String? = null
     ): String? = null
     suspend fun resolveApproval(approvalId: String, approve: Boolean) {}
+    suspend fun reviseApproval(approvalId: String, feedback: String, modelOverride: String? = null) {}
     suspend fun updateAgent(agentId: String, status: AgentStatus? = null, autoMode: Boolean? = null) {}
     suspend fun updatePolicy(policyId: String, enabled: Boolean) {}
     suspend fun addDiffNote(fileId: String, body: String) {}

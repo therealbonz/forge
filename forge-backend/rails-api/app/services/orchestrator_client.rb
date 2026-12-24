@@ -18,9 +18,10 @@ class OrchestratorClient
     { "status" => "error", "runner" => runner, "reachable" => false, "error" => e.message, "latency_ms" => 0 }
   end
 
-  def start_run(run:, workspace:)
+  def start_run(run:, workspace:, revise_opts: {})
     uri = URI("#{@base_url}/runs")
     callback_base = ENV.fetch("RAILS_CALLBACK_BASE_URL", "http://rails-api:3000").chomp("/")
+    opts = (revise_opts || {}).transform_keys(&:to_s)
     payload = {
       run_id: run.id,
       workspace_id: workspace.id,
@@ -31,6 +32,9 @@ class OrchestratorClient
       model_override: run.model_override.presence,
       repo_full_name: run.repo_full_name,
       base_branch: run.base_branch,
+      revise_feedback: opts["revise_feedback"].presence,
+      existing_branch: opts["existing_branch"].presence,
+      source_run_id: opts["source_run_id"].presence,
       github_token: ENV["GITHUB_TOKEN"].presence,
       callback_url: "#{callback_base}/api/v1/internal/runs/#{run.id}/events",
       callback_token: ENV["FORGE_INTERNAL_TOKEN"],

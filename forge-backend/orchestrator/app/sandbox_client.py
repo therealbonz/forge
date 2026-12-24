@@ -60,6 +60,9 @@ class SandboxClient:
     def git_diff(self, workspace_id: str) -> dict:
         return self._post("/git/diff", {"workspace_id": workspace_id}, timeout_s=15)
 
+    def git_status(self, workspace_id: str) -> dict:
+        return self._post("/git/status", {"workspace_id": workspace_id}, timeout_s=15)
+
     def exec_command(self, workspace_id: str, command: str, timeout_s: int = 20) -> dict:
         return self._post(
             "/exec",

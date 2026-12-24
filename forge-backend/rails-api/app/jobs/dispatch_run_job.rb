@@ -1,12 +1,12 @@
 class DispatchRunJob < ApplicationJob
   queue_as :orchestrator
 
-  def perform(run_id)
+  def perform(run_id, revise_opts = {})
     run = AgentRun.includes(:workspace).find_by(id: run_id)
     return unless run
 
     run.update!(status: "dispatching")
-    OrchestratorClient.new.start_run(run: run, workspace: run.workspace)
+    OrchestratorClient.new.start_run(run: run, workspace: run.workspace, revise_opts: revise_opts || {})
   rescue StandardError => e
     run&.update!(status: "failed")
     ActionCable.server.broadcast(

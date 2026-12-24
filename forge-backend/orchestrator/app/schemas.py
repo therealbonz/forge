@@ -18,6 +18,9 @@ class RunRequest(BaseModel):
     repo_full_name: str | None = None
     base_branch: str | None = None
     github_token: str | None = None
+    revise_feedback: str | None = None
+    existing_branch: str | None = None
+    source_run_id: str | None = None
     callback_url: str | None = None
     callback_token: str | None = None
     require_approval_for_writes: bool = True
@@ -59,6 +62,8 @@ class RunEvent(BaseModel):
     approval_id: str | None = None
     test_summary: str | None = None
     security_findings: list[str] | None = None
+    attempts_used: int | None = None
+    auto_fixed: bool = False
 
 
 class RunAcceptedResponse(BaseModel):
