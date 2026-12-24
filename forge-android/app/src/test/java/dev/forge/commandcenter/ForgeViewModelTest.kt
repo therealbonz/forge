@@ -90,4 +90,39 @@ class ForgeViewModelTest {
             vm.uiState.value.activeDiffFile.reviewNotes.contains("Add a regression test for invalid timestamps")
         )
     }
+
+    @Test
+    fun clearActionsResetEachPageSafely() {
+        val vm = ForgeViewModel()
+
+        vm.updateDraftCommand("hello")
+        vm.clearCommandPage()
+        assertTrue(vm.uiState.value.messages.isEmpty())
+        assertEquals("", vm.uiState.value.draftCommand)
+
+        vm.clearAgentsPage()
+        assertTrue(vm.uiState.value.agents.all { it.recentLogs.isEmpty() })
+
+        vm.clearReviewTab(dev.forge.commandcenter.data.ReviewTab.APPROVALS)
+        assertTrue(vm.uiState.value.approvals.isEmpty())
+
+        vm.clearReviewTab(dev.forge.commandcenter.data.ReviewTab.CHANGES)
+        assertTrue(vm.uiState.value.diffFiles.isEmpty())
+        assertNull(vm.uiState.value.activeDiffFileOrNull)
+        vm.addDiffReviewNote("should be ignored safely when empty")
+
+        vm.clearTerminal()
+        assertEquals(1, vm.uiState.value.terminalLines.size)
+
+        vm.clearFtpForm()
+        assertEquals("", vm.uiState.value.ftpConfig.host)
+
+        vm.clearInfraConnection()
+        assertEquals("", vm.uiState.value.backendUrl)
+        assertEquals("", vm.uiState.value.apiToken)
+
+        vm.clearInfraRunner()
+        assertEquals(0, vm.uiState.value.latencyMs)
+        assertTrue(vm.uiState.value.availableModels.isEmpty())
+    }
 }

@@ -81,6 +81,9 @@ fun TerminalScreen(
     onFtpUploadBinary: (String, String) -> Unit = { _, _ -> },
     onFtpDeleteEntry: (String, Boolean) -> Unit = { _, _ -> },
     onFtpRenameEntry: (String, String) -> Unit = { _, _ -> },
+    onClearTerminal: () -> Unit = {},
+    onClearFtpForm: () -> Unit = {},
+    onClearFtpEntries: () -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -140,6 +143,8 @@ fun TerminalScreen(
                 onUploadBinary = onFtpUploadBinary,
                 onDeleteEntry = onFtpDeleteEntry,
                 onRenameEntry = onFtpRenameEntry,
+                onClearForm = onClearFtpForm,
+                onClearEntries = onClearFtpEntries,
                 onNotify = onNotify,
                 modifier = Modifier.weight(1f)
             )
@@ -153,6 +158,7 @@ fun TerminalScreen(
             onRunCommand = onRunCommand,
             onConfirmGuard = onConfirmGuard,
             onCancelGuard = onCancelGuard,
+            onClear = onClearTerminal,
             modifier = Modifier.weight(1f)
         )
     }
@@ -166,6 +172,7 @@ private fun TerminalBody(
     onRunCommand: (String) -> Unit,
     onConfirmGuard: () -> Unit,
     onCancelGuard: () -> Unit,
+    onClear: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val sem = LocalForgeColors.current
@@ -227,11 +234,25 @@ private fun TerminalBody(
                 .background(MaterialTheme.colorScheme.surface)
                 .border(1.dp, sem.hairline, RoundedCornerShape(12.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text("CPU ${state.runner.cpuUsage}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("RAM ${state.runner.ramUsage}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("${state.latencyMs} ms", style = MaterialTheme.typography.bodySmall, color = sem.success, fontWeight = FontWeight.Medium)
+            Text(
+                text = "Clear",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        draft = ""
+                        onClear()
+                    }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
         }
 
         LazyColumn(

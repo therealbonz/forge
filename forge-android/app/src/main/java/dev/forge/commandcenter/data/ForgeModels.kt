@@ -318,6 +318,9 @@ data class ForgeUiState(
     val activeDiffFile: DiffFile
         get() = diffFiles.firstOrNull { it.id == activeDiffFileId } ?: diffFiles.first()
 
+    val activeDiffFileOrNull: DiffFile?
+        get() = diffFiles.firstOrNull { it.id == activeDiffFileId } ?: diffFiles.firstOrNull()
+
     val selectedRepo: RepoInfo?
         get() = selectedRepoId?.let { id -> activeProject.repos.firstOrNull { it.id == id } }
 }

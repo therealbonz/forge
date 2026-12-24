@@ -112,7 +112,8 @@ fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
                     onOpenVoice = { viewModel.setVoiceSheetVisible(true) },
                     onLinkClick = viewModel::handleChatLink,
                     onApproveGate = ::approveWithOptionalBiometric,
-                    onInspectDiff = viewModel::openDiffs
+                    onInspectDiff = viewModel::openDiffs,
+                    onClear = viewModel::clearCommandPage
                 )
 
                 NavTab.AGENTS -> AgentsScreen(
@@ -122,7 +123,9 @@ fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
                     onTogglePause = viewModel::toggleAgentPause,
                     onToggleAutoMode = viewModel::toggleAgentAutoMode,
                     onDismissAgentSheet = { viewModel.selectAgent(null) },
-                    onOpenApprovals = viewModel::openApprovals
+                    onOpenApprovals = viewModel::openApprovals,
+                    onClear = viewModel::clearAgentsPage,
+                    onClearAgentLogs = viewModel::clearAgentLogs
                 )
 
                 NavTab.REVIEW -> ReviewScreen(
@@ -136,7 +139,8 @@ fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
                     onReviseApproval = viewModel::reviseApproval,
                     onSelectDiffFile = viewModel::selectDiffFile,
                     onAddReviewNote = viewModel::addDiffReviewNote,
-                    onSelectRepo = viewModel::selectRepo
+                    onSelectRepo = viewModel::selectRepo,
+                    onClearTab = viewModel::clearReviewTab
                 )
 
                 NavTab.SHELL -> TerminalScreen(
@@ -172,6 +176,9 @@ fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
                         }
                     },
                     onFtpRenameEntry = viewModel::ftpRenameEntry,
+                    onClearTerminal = viewModel::clearTerminal,
+                    onClearFtpForm = viewModel::clearFtpForm,
+                    onClearFtpEntries = viewModel::clearFtpEntries,
                     onNotify = viewModel::showNotice
                 )
 
@@ -184,7 +191,9 @@ fun ForgeApp(viewModel: ForgeViewModel = viewModel()) {
                     onSelectRunner = viewModel::setRunner,
                     onPingRunner = viewModel::pingActiveRunner,
                     onTogglePolicy = viewModel::togglePolicy,
-                    onResetDemo = viewModel::resetDemo
+                    onResetDemo = viewModel::resetDemo,
+                    onClearConnection = viewModel::clearInfraConnection,
+                    onClearRunner = viewModel::clearInfraRunner
                 )
             }
         }

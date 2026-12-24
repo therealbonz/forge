@@ -72,6 +72,7 @@ fun ReviewScreen(
     onSelectDiffFile: (String) -> Unit,
     onAddReviewNote: (String) -> Unit,
     onSelectRepo: (String?) -> Unit,
+    onClearTab: (ReviewTab) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val sem = LocalForgeColors.current
@@ -84,41 +85,57 @@ fun ReviewScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Segmented Review Switcher
+        // Segmented Review Switcher + Clear
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, sem.hairline, RoundedCornerShape(14.dp))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            ReviewTab.entries.forEach { tab ->
-                val selected = state.reviewTab == tab
-                val label = when (tab) {
-                    ReviewTab.APPROVALS -> "Gates (${state.pendingApprovalCount})"
-                    ReviewTab.CHANGES -> "Diffs (${state.diffFiles.size})"
-                    ReviewTab.REPOS -> "Repos"
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, sem.hairline, RoundedCornerShape(14.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ReviewTab.entries.forEach { tab ->
+                    val selected = state.reviewTab == tab
+                    val label = when (tab) {
+                        ReviewTab.APPROVALS -> "Gates (${state.pendingApprovalCount})"
+                        ReviewTab.CHANGES -> "Diffs (${state.diffFiles.size})"
+                        ReviewTab.REPOS -> "Repos"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                            .clickable { onSelectReviewTab(tab) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                        .clickable { onSelectReviewTab(tab) }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
+            }
+            TextButton(
+                onClick = {
+                    if (state.reviewTab == ReviewTab.CHANGES) draftNote = ""
+                    onClearTab(state.reviewTab)
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text("Clear", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
@@ -129,111 +146,154 @@ fun ReviewScreen(
         ) {
             when (state.reviewTab) {
                 ReviewTab.APPROVALS -> {
-                    items(state.approvals, key = { it.id }) { gate ->
-                        ApprovalGateCard(
-                            gate = gate,
-                            requiresBiometric = biometricPolicyEnabled && gate.risk == RiskLevel.HIGH,
-                            onApprove = { onResolveApproval(gate.id, true) },
-                            onReject = { onResolveApproval(gate.id, false) },
-                            onRevise = {
-                                reviseTarget = gate
-                                reviseFeedback = ""
+                    if (state.approvals.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .border(1.dp, sem.hairline, RoundedCornerShape(16.dp))
+                                    .padding(20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No approval gates shown. Reconnect in Infra to sync.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
                             }
-                        )
+                        }
+                    } else {
+                        items(state.approvals, key = { it.id }) { gate ->
+                            ApprovalGateCard(
+                                gate = gate,
+                                requiresBiometric = biometricPolicyEnabled && gate.risk == RiskLevel.HIGH,
+                                onApprove = { onResolveApproval(gate.id, true) },
+                                onReject = { onResolveApproval(gate.id, false) },
+                                onRevise = {
+                                    reviseTarget = gate
+                                    reviseFeedback = ""
+                                }
+                            )
+                        }
                     }
                 }
 
                 ReviewTab.CHANGES -> {
-                    item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            state.diffFiles.forEach { file ->
-                                val active = file.id == state.activeDiffFile.id
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
-                                        .border(
-                                            1.dp,
-                                            if (active) MaterialTheme.colorScheme.primary else sem.hairline,
-                                            RoundedCornerShape(10.dp)
+                    val activeDiff = state.activeDiffFileOrNull
+                    if (activeDiff == null) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .border(1.dp, sem.hairline, RoundedCornerShape(16.dp))
+                                    .padding(20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No diffs loaded. Run an agent task or sync in Infra.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    } else {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                state.diffFiles.forEach { file ->
+                                    val active = file.id == activeDiff.id
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+                                            .border(
+                                                1.dp,
+                                                if (active) MaterialTheme.colorScheme.primary else sem.hairline,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { onSelectDiffFile(file.id) }
+                                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(
+                                            text = "${file.id} +${file.additions}",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        .clickable { onSelectDiffFile(file.id) }
-                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            DiffViewerCard(file = activeDiff)
+                        }
+
+                        if (activeDiff.reviewNotes.isNotEmpty()) {
+                            items(activeDiff.reviewNotes) { note ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .border(1.dp, sem.hairline, RoundedCornerShape(12.dp))
+                                        .padding(10.dp)
                                 ) {
                                     Text(
-                                        text = "${file.id} +${file.additions}",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = "You: ",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = note,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
                         }
-                    }
 
-                    item {
-                        DiffViewerCard(file = state.activeDiffFile)
-                    }
-
-                    if (state.activeDiffFile.reviewNotes.isNotEmpty()) {
-                        items(state.activeDiffFile.reviewNotes) { note ->
+                        item {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surface)
-                                    .border(1.dp, sem.hairline, RoundedCornerShape(12.dp))
-                                    .padding(10.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = "You: ",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                OutlinedTextField(
+                                    value = draftNote,
+                                    onValueChange = { draftNote = it },
+                                    placeholder = { Text("Ask Coding Agent to revise…", style = MaterialTheme.typography.bodySmall) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        unfocusedBorderColor = sem.hairline,
+                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        focusedContainerColor = MaterialTheme.colorScheme.surface
+                                    ),
+                                    textStyle = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Text(
-                                    text = note,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = draftNote,
-                                onValueChange = { draftNote = it },
-                                placeholder = { Text("Ask Coding Agent to revise…", style = MaterialTheme.typography.bodySmall) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    unfocusedBorderColor = sem.hairline,
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                    focusedContainerColor = MaterialTheme.colorScheme.surface
-                                ),
-                                textStyle = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(
-                                onClick = {
-                                    onAddReviewNote(draftNote)
-                                    draftNote = ""
-                                },
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Send", style = MaterialTheme.typography.labelMedium)
+                                Button(
+                                    onClick = {
+                                        onAddReviewNote(draftNote)
+                                        draftNote = ""
+                                    },
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Send", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }

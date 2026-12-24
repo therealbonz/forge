@@ -391,6 +391,10 @@
   function renderAgents() {
     const grid = $("agents-grid");
     grid.innerHTML = "";
+    if (!state.agents.length) {
+      grid.innerHTML = `<div class="muted">No agents displayed. Click Sync to reload from server.</div>`;
+      return;
+    }
     state.agents.forEach((a) => {
       const card = document.createElement("div");
       card.className = "card";
@@ -887,6 +891,44 @@
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendCommand(); }
     });
     $("btn-voice").onclick = startVoice;
+    $("btn-command-clear").onclick = () => {
+      if (state.chatMode === "local") {
+        state.localChat = [];
+        toast("Local chat cleared");
+      } else {
+        state.messages = [];
+        state.pipeline = [];
+        renderPipeline();
+        toast("Command feed cleared (click Sync to reload)");
+      }
+      $("command-input").value = "";
+      renderChat();
+    };
+    $("btn-review-clear").onclick = () => {
+      const activeSub = document.querySelector(".subtab.active")?.dataset.subtab || "diffs";
+      if (activeSub === "diffs") {
+        state.diffs = [];
+        state.activeDiffId = null;
+        state.diffNotes = {};
+        $("diff-note-input").value = "";
+        renderDiffs();
+        toast("Diffs view cleared (click Sync to reload)");
+      } else if (activeSub === "approvals") {
+        state.approvals = [];
+        renderApprovals();
+        toast("Approvals view cleared (click Sync to reload)");
+      } else {
+        state.activeRepo = null;
+        $("repo-detail").innerHTML = `<div class="muted">Select a repository to inspect files, commits, and open PRs.</div>`;
+        renderGitHubRepos();
+        toast("Repo view cleared");
+      }
+    };
+    $("btn-agents-clear").onclick = () => {
+      state.agents = [];
+      renderAgents();
+      toast("Agents view cleared (click Sync to reload)");
+    };
     $("btn-runner-toggle").onclick = async () => {
       state.config.runner = state.config.runner === "local" ? "vps" : "local";
       await api("/desktop/config", { method: "POST", body: JSON.stringify(state.config) });
@@ -907,12 +949,35 @@
     };
     $("host-vps").onclick = () => { state.shellHost = "vps"; $("host-vps").classList.add("active"); $("host-local").classList.remove("active"); renderShellQuick(); };
     $("host-local").onclick = () => { state.shellHost = "local"; $("host-local").classList.add("active"); $("host-vps").classList.remove("active"); renderShellQuick(); };
-    $("btn-shell-clear").onclick = () => { state.terminalLines = []; renderTerminal(); };
+    $("btn-shell-clear").onclick = () => {
+      $("shell-input").value = "";
+      state.terminalLines = [{ kind: "META", text: "Buffer cleared." }];
+      renderTerminal();
+    };
     $("btn-shell-run").onclick = () => { const v = $("shell-input").value; $("shell-input").value = ""; runShell(v); };
     $("shell-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { const v = $("shell-input").value; $("shell-input").value = ""; runShell(v); } });
 
     $("btn-ftp-connect").onclick = () => ftpList("/");
     $("btn-ftp-disconnect").onclick = () => { state.ftpConnected = false; $("ftp-browser").classList.add("hidden"); $("btn-ftp-disconnect").classList.add("hidden"); $("ftp-editor").classList.add("hidden"); };
+    $("btn-ftp-clear").onclick = () => {
+      state.ftpConnected = false;
+      state.ftpPath = "/";
+      $("ftp-host").value = "";
+      $("ftp-port").value = "21";
+      $("ftp-user").value = "";
+      $("ftp-pass").value = "";
+      $("ftp-tls").checked = true;
+      $("ftp-entries").innerHTML = "";
+      $("ftp-editor-body").value = "";
+      $("ftp-browser").classList.add("hidden");
+      $("btn-ftp-disconnect").classList.add("hidden");
+      $("ftp-editor").classList.add("hidden");
+      toast("FTPS fields and view cleared");
+    };
+    $("btn-ftp-editor-clear").onclick = () => {
+      $("ftp-editor-body").value = "";
+      toast("Editor cleared");
+    };
     $("btn-ftp-refresh").onclick = () => ftpList(state.ftpPath);
     $("btn-ftp-up").onclick = () => ftpList(state.ftpPath.replace(/\/[^/]+\/?$/, "") || "/");
     $("btn-ftp-mkdir").onclick = async () => {
@@ -963,6 +1028,11 @@
       const p = await Notification.requestPermission();
       toast(`Desktop notifications: ${p}`);
     };
+    $("btn-infra-clear").onclick = () => {
+      $("cfg-url").value = "";
+      $("cfg-token").value = "";
+      toast("Connection fields cleared (not saved yet)");
+    };
     $("chk-autostart").onchange = async (e) => {
       try {
         const { data } = await api("/desktop/autostart", {
@@ -985,6 +1055,11 @@
       $("ping-results").textContent = `Remote Ollama: ${data.model || "ollama"} · reachable=${data.reachable} (${data.latency_ms} ms)`;
     };
     $("btn-probe-pc-ollama").onclick = probePCOllama;
+    $("btn-ping-clear").onclick = () => {
+      $("ping-results").textContent = "No health checks run yet.";
+      $("pc-ollama-models").innerHTML = "";
+      toast("Health check results cleared");
+    };
 
     $("modal-cancel").onclick = closeModal;
     $("modal-confirm").onclick = () => { const cb = state.modalCallback; closeModal(); if (cb) cb(); };

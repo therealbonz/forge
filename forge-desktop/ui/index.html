@@ -69,6 +69,8 @@
             </select>
             <button id="btn-voice" class="btn-subtle" title="Dictate command">Mic</button>
             <span id="voice-status" class="muted tiny"></span>
+            <div class="spacer"></div>
+            <button id="btn-command-clear" class="btn-ghost" title="Clear chat feed and input">Clear</button>
           </div>
           <div class="composer-input-row">
             <textarea id="command-input" rows="2" placeholder="Instruct Forge (e.g. Add a health badge to README.md)..."></textarea>
@@ -83,6 +85,8 @@
           <button class="subtab active" data-subtab="diffs">Diffs</button>
           <button class="subtab" data-subtab="approvals">Approvals <span id="sub-gate-count"></span></button>
           <button class="subtab" data-subtab="github">GitHub Repos</button>
+          <div class="spacer"></div>
+          <button id="btn-review-clear" class="btn-ghost" title="Clear current review tab">Clear</button>
         </div>
 
         <div id="review-diffs" class="subview active split-view">
@@ -112,6 +116,11 @@
 
       <!-- AGENTS -->
       <section id="tab-agents" class="tab-view scroll-pane">
+        <div class="row gap mb">
+          <span class="muted tiny">Manage agent status, auto-mode, and displayed activity.</span>
+          <div class="spacer"></div>
+          <button id="btn-agents-clear" class="btn-ghost" title="Clear displayed agent activity">Clear</button>
+        </div>
         <div id="agents-grid" class="grid-2"></div>
       </section>
 
@@ -145,6 +154,7 @@
           <div class="ftp-actions-row">
             <label class="toggle-inline"><input id="ftp-tls" type="checkbox" checked /> Explicit FTPS (TLS)</label>
             <div class="spacer"></div>
+            <button id="btn-ftp-clear" class="btn-ghost" title="Clear FTP form and view">Clear</button>
             <button id="btn-ftp-disconnect" class="btn-subtle hidden">Disconnect</button>
             <button id="btn-ftp-connect" class="btn-primary">Connect</button>
           </div>
@@ -166,6 +176,7 @@
           <div class="ftp-bar">
             <strong id="ftp-editor-path"></strong>
             <div class="spacer"></div>
+            <button id="btn-ftp-editor-clear" class="btn-ghost" title="Clear editor contents">Clear</button>
             <button id="btn-ftp-save" class="btn-primary">Save</button>
             <button id="btn-ftp-close-editor" class="btn-subtle">Close</button>
           </div>
@@ -189,6 +200,7 @@
             <div class="row gap">
               <button id="btn-save-connect" class="btn-primary">Save &amp; Connect</button>
               <button id="btn-enable-notif" class="btn-subtle">Enable Desktop Alerts</button>
+              <button id="btn-infra-clear" class="btn-ghost" title="Clear connection form fields">Clear</button>
             </div>
             <label class="toggle-inline mt">
               <input id="chk-autostart" type="checkbox" /> Run in background on Windows startup (system tray)
@@ -202,6 +214,7 @@
               <button id="btn-ping-vps" class="btn-subtle">Ping VPS</button>
               <button id="btn-ping-local" class="btn-subtle">Ping Remote Ollama</button>
               <button id="btn-probe-pc-ollama" class="btn-subtle">Check This PC Ollama</button>
+              <button id="btn-ping-clear" class="btn-ghost" title="Clear health check results">Clear</button>
             </div>
             <div id="ping-results" class="muted tiny">No health checks run yet.</div>
             <div id="pc-ollama-models" class="quick-chips mt"></div>

@@ -61,6 +61,8 @@ fun AgentsScreen(
     onToggleAutoMode: (String) -> Unit,
     onDismissAgentSheet: () -> Unit,
     onOpenApprovals: () -> Unit,
+    onClear: () -> Unit = {},
+    onClearAgentLogs: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val sem = LocalForgeColors.current
@@ -129,14 +131,23 @@ fun AgentsScreen(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AgentFilter.entries.forEach { filter ->
-                    val label = if (filter == AgentFilter.ALL) "All (${state.agents.size})" else filter.label
-                    FilterChip(
-                        selected = state.agentFilter == filter,
-                        onClick = { onSelectFilter(filter) },
-                        label = { Text(label, style = MaterialTheme.typography.labelMedium) }
-                    )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AgentFilter.entries.forEach { filter ->
+                        val label = if (filter == AgentFilter.ALL) "All (${state.agents.size})" else filter.label
+                        FilterChip(
+                            selected = state.agentFilter == filter,
+                            onClick = { onSelectFilter(filter) },
+                            label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                        )
+                    }
+                }
+                androidx.compose.material3.TextButton(onClick = onClear) {
+                    Text("Clear", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -155,6 +166,7 @@ fun AgentsScreen(
             agent = agent,
             onTogglePause = { onTogglePause(agent.id) },
             onToggleAutoMode = { onToggleAutoMode(agent.id) },
+            onClearLogs = { onClearAgentLogs(agent.id) },
             onDismiss = onDismissAgentSheet
         )
     }
@@ -266,6 +278,7 @@ private fun AgentDetailSheet(
     agent: AgentProfile,
     onTogglePause: () -> Unit,
     onToggleAutoMode: () -> Unit,
+    onClearLogs: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sem = LocalForgeColors.current
@@ -351,15 +364,39 @@ private fun AgentDetailSheet(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Recent Agent Log", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(2.dp))
-                agent.recentLogs.forEach { log ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Recent Agent Log", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
-                        text = log,
+                        text = "Clear",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onClearLogs)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                if (agent.recentLogs.isEmpty()) {
+                    Text(
+                        text = "Log cleared.",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                } else {
+                    agent.recentLogs.forEach { log ->
+                        Text(
+                            text = log,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

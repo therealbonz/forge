@@ -54,6 +54,8 @@ fun InfraScreen(
     onPingRunner: () -> Unit,
     onTogglePolicy: (String) -> Unit,
     onResetDemo: () -> Unit,
+    onClearConnection: () -> Unit = {},
+    onClearRunner: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val sem = LocalForgeColors.current
@@ -144,12 +146,20 @@ fun InfraScreen(
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Button(
-                        onClick = onConnectBackend,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(if (state.connectionStatus == ConnectionStatus.CONNECTED) "Reconnect & Sync" else "Connect & Sync")
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onClearConnection,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Clear")
+                        }
+                        Button(
+                            onClick = onConnectBackend,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(if (state.connectionStatus == ConnectionStatus.CONNECTED) "Reconnect & Sync" else "Connect & Sync")
+                        }
                     }
                     Text(
                         text = "URL & token saved encrypted on device (Keystore + DataStore)",
@@ -209,14 +219,22 @@ fun InfraScreen(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = onPingRunner,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Test Ping")
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onClearRunner,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Clear")
+                    }
+                    OutlinedButton(
+                        onClick = onPingRunner,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Test Ping")
+                    }
                 }
             }
         }

@@ -86,6 +86,7 @@ fun CommandScreen(
     onLinkClick: (ChatLinkAction) -> Unit,
     onApproveGate: (String) -> Unit,
     onInspectDiff: () -> Unit,
+    onClear: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val sem = LocalForgeColors.current
@@ -115,18 +116,40 @@ fun CommandScreen(
                     branch = state.activeProject.branch,
                     steps = state.pipeline,
                     isStreaming = state.isOrchestrating,
-                    hasWaitingGate = state.pendingApprovalCount > 0
+                    hasWaitingGate = state.pendingApprovalCount > 0,
+                    onClear = onClear
                 )
             }
-            items(state.messages, key = { it.id }) { msg ->
-                val gate = msg.approvalId?.let { id -> state.approvals.firstOrNull { it.id == id } }
-                MessageBubble(
-                    message = msg,
-                    linkedGate = gate,
-                    onLinkClick = onLinkClick,
-                    onApproveGate = onApproveGate,
-                    onInspectDiff = onInspectDiff
-                )
+            if (state.messages.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, sem.hairline, RoundedCornerShape(14.dp))
+                            .padding(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No messages shown. Send a prompt or reconnect in Infra to sync.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                items(state.messages, key = { it.id }) { msg ->
+                    val gate = msg.approvalId?.let { id -> state.approvals.firstOrNull { it.id == id } }
+                    MessageBubble(
+                        message = msg,
+                        linkedGate = gate,
+                        onLinkClick = onLinkClick,
+                        onApproveGate = onApproveGate,
+                        onInspectDiff = onInspectDiff
+                    )
+                }
             }
         }
 
@@ -364,7 +387,8 @@ private fun PipelineCard(
     branch: String,
     steps: List<PipelineStep>,
     isStreaming: Boolean,
-    hasWaitingGate: Boolean
+    hasWaitingGate: Boolean,
+    onClear: () -> Unit = {}
 ) {
     val sem = LocalForgeColors.current
     Column(
@@ -399,6 +423,17 @@ private fun PipelineCard(
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "Clear",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onClear)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             )
         }
 

@@ -667,7 +667,7 @@ class ForgeViewModel(
     fun addDiffReviewNote(note: String) {
         val trimmed = note.trim()
         if (trimmed.isEmpty()) return
-        val targetId = _uiState.value.activeDiffFile.id
+        val targetId = _uiState.value.activeDiffFileOrNull?.id ?: return
         _uiState.update { state ->
             state.copy(
                 diffFiles = state.diffFiles.map { file ->
@@ -1110,6 +1110,113 @@ class ForgeViewModel(
 
     fun showNotice(message: String) {
         _uiState.update { it.copy(snackbarMessage = message) }
+    }
+
+    fun clearCommandPage() {
+        _uiState.update { state ->
+            state.copy(
+                messages = emptyList(),
+                draftCommand = "",
+                isOrchestrating = false,
+                pipeline = state.pipeline.map { it.copy(status = StepStatus.PENDING) },
+                snackbarMessage = "Command view cleared"
+            )
+        }
+    }
+
+    fun clearAgentsPage() {
+        _uiState.update { state ->
+            state.copy(
+                agentFilter = AgentFilter.ALL,
+                selectedAgentId = null,
+                agents = state.agents.map { it.copy(recentLogs = emptyList(), lastAction = "Cleared") },
+                snackbarMessage = "Agent logs and filter cleared"
+            )
+        }
+    }
+
+    fun clearAgentLogs(agentId: String) {
+        _uiState.update { state ->
+            state.copy(
+                agents = state.agents.map { agent ->
+                    if (agent.id == agentId) agent.copy(recentLogs = emptyList(), lastAction = "Cleared") else agent
+                },
+                snackbarMessage = "Agent log cleared"
+            )
+        }
+    }
+
+    fun clearReviewTab(tab: ReviewTab = _uiState.value.reviewTab) {
+        _uiState.update { state ->
+            when (tab) {
+                ReviewTab.APPROVALS -> state.copy(
+                    approvals = emptyList(),
+                    snackbarMessage = "Gates view cleared"
+                )
+                ReviewTab.CHANGES -> state.copy(
+                    diffFiles = emptyList(),
+                    activeDiffFileId = "",
+                    snackbarMessage = "Diffs view cleared"
+                )
+                ReviewTab.REPOS -> state.copy(
+                    selectedRepoId = null,
+                    snackbarMessage = "Repo selection cleared"
+                )
+            }
+        }
+    }
+
+    fun clearTerminal() {
+        _uiState.update {
+            it.copy(
+                terminalLines = listOf(TerminalLine(TerminalLineKind.META, "Buffer cleared.")),
+                pendingShellGuard = null,
+                snackbarMessage = "Terminal cleared"
+            )
+        }
+    }
+
+    fun clearFtpForm() {
+        _uiState.update {
+            it.copy(
+                ftpConfig = FtpConfig(port = "21"),
+                ftpError = null,
+                snackbarMessage = "FTP fields cleared"
+            )
+        }
+    }
+
+    fun clearFtpEntries() {
+        _uiState.update {
+            it.copy(
+                ftpEntries = emptyList(),
+                ftpPreview = null,
+                ftpError = null,
+                snackbarMessage = "FTP view cleared"
+            )
+        }
+    }
+
+    fun clearInfraConnection() {
+        _uiState.update {
+            it.copy(
+                backendUrl = "",
+                apiToken = "",
+                connectionStatus = ConnectionStatus.OFFLINE,
+                snackbarMessage = "Connection fields cleared"
+            )
+        }
+    }
+
+    fun clearInfraRunner() {
+        _uiState.update {
+            it.copy(
+                availableModels = emptyList(),
+                selectedModel = null,
+                latencyMs = 0,
+                snackbarMessage = "Runner models and latency cleared"
+            )
+        }
     }
 
     fun resetDemo() {

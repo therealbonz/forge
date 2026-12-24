@@ -94,6 +94,8 @@ fun FtpClientPanel(
     onUploadBinary: (String, String) -> Unit,
     onDeleteEntry: (String, Boolean) -> Unit,
     onRenameEntry: (String, String) -> Unit,
+    onClearForm: () -> Unit = {},
+    onClearEntries: () -> Unit = {},
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -233,17 +235,25 @@ fun FtpClientPanel(
                         Text(err, style = MaterialTheme.typography.bodySmall, color = sem.danger)
                     }
 
-                    Button(
-                        onClick = onConnect,
-                        enabled = !state.ftpLoading,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        if (state.ftpLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                            Spacer(Modifier.width(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onClearForm,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Clear")
                         }
-                        Text(if (state.backendMode == BackendMode.REMOTE) "Connect" else "Open Demo FTP")
+                        Button(
+                            onClick = onConnect,
+                            enabled = !state.ftpLoading,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            if (state.ftpLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(if (state.backendMode == BackendMode.REMOTE) "Connect" else "Open Demo FTP")
+                        }
                     }
 
                     Text(
@@ -281,10 +291,15 @@ fun FtpClientPanel(
                             showDot = true,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        TextButton(onClick = onDisconnect) {
-                            Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Disconnect", fontSize = 12.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = onClearEntries) {
+                                Text("Clear", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = onDisconnect) {
+                                Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Disconnect", fontSize = 12.sp)
+                            }
                         }
                     }
 
