@@ -11,9 +11,13 @@ from .providers import complete_text, extract_json_object, generate_plan_summary
 from .sandbox_client import SandboxClient
 from .schemas import ChatStepPayload, PipelineStepPayload, RunEvent, RunRequest
 from .security_scan import scan_diff_for_secrets
-from .test_runner import format_test_result, pick_test_command
+from .test_runner import format_test_result, is_skipped_output, pick_test_command
 
 _REPO_MENTION_RE = re.compile(r"\b([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)\b")
+_DESTRUCTIVE_EDIT_INTENT_RE = re.compile(
+    r"\b(delete|remove|rewrite|replace|simplify|shorten|strip|clear|stub|minimal|truncate)\b",
+    re.IGNORECASE,
+)
 
 
 def _now_hhmm() -> str:
@@ -82,7 +86,7 @@ def _generate_edits(
 ) -> tuple[dict | None, str]:
     context_blocks = []
     for path, content in file_contents.items():
-        context_blocks.append(f"### FILE: {path}\n```\n{content[:8000]}\n```")
+        context_blocks.append(f"### FILE: {path}\n```\n{content[:12000]}\n```")
     files_context = "\n\n".join(context_blocks) if context_blocks else "(no existing files loaded)"
     tree = "\n".join(repo_files[:50])
 
@@ -102,9 +106,13 @@ def _generate_edits(
         system_prompt=(
             "You are Forge Coding Agent. Implement the user's request cleanly and minimally. "
             "NEVER create .env files or hardcode secrets. "
+            "For EXISTING files, PREFER targeted search/replace edits using \"replacements\" so you never "
+            "truncate or drop unrelated code, imports, comments, or raw/triple-quoted strings (e.g. Kotlin \"\"\"...\"\"\"). "
+            "Use \"content\" only for brand-new files or very small complete rewrites. "
             "Respond strictly with JSON matching:\n"
             "{\"summary\": \"short explanation\", \"commit_message\": \"imperative title\", "
-            "\"edits\": [{\"path\": \"relative/path\", \"content\": \"full file content\"}]}"
+            "\"edits\": [{\"path\": \"relative/path\", \"replacements\": [{\"search\": \"exact existing snippet\", \"replace\": \"updated snippet\"}]}, "
+            "{\"path\": \"new/file.ext\", \"content\": \"full content for new file\"}]}"
         ),
         user_prompt=(
             f"Repository: {repo_full_name}\n"
@@ -112,7 +120,8 @@ def _generate_edits(
             f"File list:\n{tree}\n\n"
             f"Loaded file contents:\n{files_context}"
             f"{extra_text}\n\n"
-            "Return full updated file content for each edited or newly created file."
+            "Return minimal exact \"replacements\" for existing files (each \"search\" must match exactly once) "
+            "and \"content\" only for newly created files."
         ),
         json_mode=True,
         max_tokens=2400,
@@ -121,19 +130,109 @@ def _generate_edits(
     return extract_json_object(raw), model
 
 
-def _apply_edits(sandbox: SandboxClient, workspace_id: str, edits: list) -> tuple[list[str], list[str]]:
+def _apply_search_replace_blocks(original: str, replacements: list) -> tuple[str | None, list[str]]:
+    updated = original
+    errors: list[str] = []
+    applied = 0
+    for idx, hunk in enumerate(replacements):
+        if not isinstance(hunk, dict):
+            errors.append(f"replacement[{idx}] is not an object")
+            continue
+        search = hunk.get("search")
+        replace = hunk.get("replace")
+        if not isinstance(search, str) or not search:
+            errors.append(f"replacement[{idx}] has empty or missing 'search'")
+            continue
+        if not isinstance(replace, str):
+            errors.append(f"replacement[{idx}] has missing 'replace'")
+            continue
+        count = updated.count(search)
+        if count == 0:
+            errors.append(f"replacement[{idx}] search block not found in file")
+            continue
+        if count > 1:
+            errors.append(f"replacement[{idx}] search block matched {count} times (must be unique)")
+            continue
+        updated = updated.replace(search, replace, 1)
+        applied += 1
+    if errors or applied == 0:
+        if not errors:
+            errors.append("no valid replacement blocks provided")
+        return None, errors
+    return updated, []
+
+
+def _check_truncation_guardrail(path: str, original: str, updated: str, prompt: str) -> str | None:
+    if _DESTRUCTIVE_EDIT_INTENT_RE.search(prompt or ""):
+        return None
+    orig_lines = sum(1 for ln in original.splitlines() if ln.strip())
+    updated_lines = sum(1 for ln in updated.splitlines() if ln.strip())
+    if orig_lines >= 20 and updated_lines < orig_lines * 0.5:
+        return (
+            f"blocked suspicious truncation of {path} ({orig_lines} -> {updated_lines} non-empty lines); "
+            "use targeted 'replacements' and preserve existing code"
+        )
+    return None
+
+
+def _apply_edits(
+    sandbox: SandboxClient,
+    workspace_id: str,
+    edits: list,
+    existing_contents: dict[str, str] | None = None,
+    repo_files: list[str] | None = None,
+    prompt: str = "",
+) -> tuple[list[str], list[str]]:
     written: list[str] = []
     errors: list[str] = []
+    known_files = set(repo_files or [])
+
     for item in (edits or [])[:5]:
         if not isinstance(item, dict):
             continue
         rel = str(item.get("path", "")).strip()
-        content = item.get("content")
-        if not rel or not isinstance(content, str):
+        if not rel:
             continue
+
+        replacements = item.get("replacements")
+        content = item.get("content")
+        original: str | None = None
+        if existing_contents is not None and rel in existing_contents:
+            original = existing_contents[rel]
+        elif (isinstance(replacements, list) or rel in known_files):
+            try:
+                loaded = sandbox.read_file(workspace_id, rel)
+                if isinstance(loaded, dict) and isinstance(loaded.get("content"), str):
+                    original = loaded["content"]
+            except Exception as exc:
+                if isinstance(replacements, list):
+                    errors.append(f"{rel}: failed to read existing file for replacements ({exc})")
+                    continue
+
+        if isinstance(replacements, list):
+            if original is None:
+                errors.append(f"{rel}: cannot apply replacements because file does not exist")
+                continue
+            updated, block_errs = _apply_search_replace_blocks(original, replacements)
+            if updated is None:
+                errors.append(f"{rel}: " + "; ".join(block_errs))
+                continue
+        elif isinstance(content, str):
+            updated = content
+        else:
+            continue
+
+        if original is not None:
+            guard_err = _check_truncation_guardrail(rel, original, updated, prompt)
+            if guard_err:
+                errors.append(guard_err)
+                continue
+
         try:
-            sandbox.write_file(workspace_id, rel, content)
+            sandbox.write_file(workspace_id, rel, updated)
             written.append(rel)
+            if existing_contents is not None:
+                existing_contents[rel] = updated
         except Exception as exc:
             errors.append(f"{rel}: {exc}")
     return written, errors
@@ -362,6 +461,8 @@ async def execute_run_pipeline(
     diff_text = current_diff_text
     parsed_diffs: list[dict] = []
     tests_ok = False
+    check_skipped = False
+    has_real_check = False
     test_summary = "Not run"
     test_lang = "git"
     test_cmd = "git status -s"
@@ -386,7 +487,15 @@ async def execute_run_pipeline(
         summary = (edit_plan or {}).get("summary") or summary
         commit_message = (edit_plan or {}).get("commit_message") or commit_message
 
-        written_paths, errs = await asyncio.to_thread(_apply_edits, sandbox, sandbox_ws_id, edits)
+        written_paths, errs = await asyncio.to_thread(
+            _apply_edits,
+            sandbox,
+            sandbox_ws_id,
+            edits,
+            file_contents,
+            repo_files,
+            req.prompt,
+        )
         write_errors.extend(errs)
         for p in written_paths:
             if p not in all_written:
@@ -397,6 +506,9 @@ async def execute_run_pipeline(
         parsed_diffs = parse_unified_diff(diff_text)
 
         if not all_written or not parsed_diffs:
+            if errs and attempt < retries:
+                failure_context = "Edit application errors:\n" + "\n".join(errs)
+                continue
             break
 
         # Run multi-language checks inside sandbox
@@ -414,10 +526,12 @@ async def execute_run_pipeline(
             )
         )
         test_spec = pick_test_command(repo_files, all_written)
-        test_lang = test_spec["language"]
-        test_cmd = test_spec["command"]
+        test_lang = str(test_spec["language"])
+        test_cmd = str(test_spec["command"])
+        has_real_check = not bool(test_spec.get("no_check", False))
         test_res = await asyncio.to_thread(sandbox.exec_command, sandbox_ws_id, test_cmd, 25)
         tests_ok, test_output = format_test_result(test_res)
+        check_skipped = tests_ok and is_skipped_output(test_output)
 
         if tests_ok:
             break
@@ -491,15 +605,20 @@ async def execute_run_pipeline(
         )
         return emitted
 
-    auto_fixed = tests_ok and attempts_used > 1
-    if tests_ok:
-        test_summary = (
-            f"Passed ({test_lang}) after {attempts_used - 1} auto-fix"
-            if auto_fixed
-            else f"Passed ({test_lang})"
-        )
-    else:
+    tests_verified = tests_ok and has_real_check and not check_skipped
+    auto_fixed = tests_verified and attempts_used > 1
+    if not tests_ok:
         test_summary = f"Failed ({test_lang}) after {attempts_used} attempt(s)"
+    elif check_skipped:
+        test_summary = f"Skipped ({test_lang} — toolchain unavailable)"
+    elif not has_real_check:
+        test_summary = f"No automated check ({test_lang})"
+    elif auto_fixed:
+        test_summary = f"Passed ({test_lang}) after {attempts_used - 1} auto-fix"
+    else:
+        test_summary = f"Passed ({test_lang})"
+
+    testing_step_done = tests_verified or (tests_ok and test_lang == "docs")
 
     # 5. Security Agent scan on added lines
     findings = scan_diff_for_secrets(diff_text)
@@ -555,7 +674,7 @@ async def execute_run_pipeline(
             pipeline=[
                 PipelineStepPayload(id="pm", label="PM", status="done"),
                 PipelineStepPayload(id="coder", label="Coding", status="done"),
-                PipelineStepPayload(id="tester", label="Testing", status="done" if tests_ok else "waiting"),
+                PipelineStepPayload(id="tester", label="Testing", status="done" if testing_step_done else "waiting"),
                 PipelineStepPayload(id="security", label="Security", status="waiting"),
             ],
             steps=[
@@ -564,7 +683,7 @@ async def execute_run_pipeline(
                     status="done",
                 ),
                 ChatStepPayload(label=f"Edited {len(all_written)} file(s) via {model_used}", status="done"),
-                ChatStepPayload(label=test_summary, status="done" if tests_ok else "waiting"),
+                ChatStepPayload(label=test_summary, status="done" if testing_step_done else "waiting"),
                 ChatStepPayload(label=sec_label, status="done" if not findings else "waiting"),
                 ChatStepPayload(label="Approve to push & open PR, or Revise with feedback", status="waiting"),
             ],

@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  orchestrator:
+    name: Orchestrator (Python)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: forge-backend/orchestrator
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python3 -m unittest discover -s tests -v
+
+  sandbox:
+    name: Sandbox (Python)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: forge-backend/sandbox
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -p 'test_*.py' -v
+
+  rails-api:
+    name: Rails API Services (Ruby)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: forge-backend/rails-api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.2"
+      - run: |
+          ruby test/services_test.rb
+          ruby test/project_templates_test.rb
+          ruby test/ftp_service_test.rb
+
+  desktop:
+    name: Desktop (Go)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: forge-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: forge-desktop/go.mod
+      - run: go test -v ./...
+      - run: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H=windowsgui" -o dist/ForgeCommandCenter.exe .
+
+  android:
+    name: Android (Kotlin/Gradle)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: forge-android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew testDebugUnitTest --no-daemon
