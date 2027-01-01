@@ -212,6 +212,175 @@ index 1111111..2222222 100644
         self.assertEqual(done.approval_gate["runId"], "run-orig")
         self.assertEqual(done.badge, "Revised gate")
 
+    def test_search_replace_and_truncation_guardrail(self):
+        from app.pipeline import _apply_edits, _apply_search_replace_blocks
+
+        updated, errs = _apply_search_replace_blocks(
+            "val a = 1\nval b = 2\n",
+            [{"search": "val b = 2", "replace": "val b = 3"}],
+        )
+        self.assertEqual(errs, [])
+        self.assertEqual(updated, "val a = 1\nval b = 3\n")
+
+        _, errs_missing = _apply_search_replace_blocks(
+            "val a = 1\n",
+            [{"search": "nope", "replace": "yes"}],
+        )
+        self.assertTrue(any("not found" in e for e in errs_missing))
+
+        _, errs_dup = _apply_search_replace_blocks(
+            "x = 1\nx = 1\n",
+            [{"search": "x = 1", "replace": "x = 2"}],
+        )
+        self.assertTrue(any("matched 2 times" in e for e in errs_dup))
+
+        class MemSandbox:
+            def __init__(self, files):
+                self.files = dict(files)
+
+            def read_file(self, ws, path):
+                return {"content": self.files[path]}
+
+            def write_file(self, ws, path, content):
+                self.files[path] = content
+
+        large_kt = "\n".join(f"val line{i} = {i}" for i in range(40)) + "\n"
+        sb = MemSandbox({"ForgeApp.kt": large_kt})
+        written, errors = _apply_edits(
+            sb,
+            "ws-1",
+            [{"path": "ForgeApp.kt", "content": "fun ForgeApp() {}\n"}],
+            existing_contents=dict(sb.files),
+            repo_files=["ForgeApp.kt"],
+            prompt="Add project config screen",
+        )
+        self.assertEqual(written, [])
+        self.assertTrue(any("truncation" in e for e in errors))
+        self.assertEqual(sb.files["ForgeApp.kt"], large_kt)
+
+        # Explicit rewrite/delete intent bypasses the guardrail
+        written_ok, errors_ok = _apply_edits(
+            sb,
+            "ws-1",
+            [{"path": "ForgeApp.kt", "content": "fun ForgeApp() {}\n"}],
+            existing_contents=dict(sb.files),
+            repo_files=["ForgeApp.kt"],
+            prompt="Rewrite ForgeApp.kt as a minimal stub",
+        )
+        self.assertEqual(errors_ok, [])
+        self.assertEqual(written_ok, ["ForgeApp.kt"])
+
+        # Targeted replacement succeeds cleanly on large file
+        sb2 = MemSandbox({"ForgeApp.kt": large_kt})
+        written_rep, errors_rep = _apply_edits(
+            sb2,
+            "ws-2",
+            [{"path": "ForgeApp.kt", "replacements": [{"search": "val line5 = 5", "replace": "val line5 = 99"}]}],
+            existing_contents=dict(sb2.files),
+            repo_files=["ForgeApp.kt"],
+            prompt="Change line5 value",
+        )
+        self.assertEqual(errors_rep, [])
+        self.assertEqual(written_rep, ["ForgeApp.kt"])
+        self.assertIn("val line5 = 99", sb2.files["ForgeApp.kt"])
+        self.assertIn("val line39 = 39", sb2.files["ForgeApp.kt"])
+
+    def test_kotlin_and_skipped_check_reporting(self):
+        from unittest.mock import patch
+        from app.test_runner import SKIPPED_MARKER, is_skipped_output, pick_test_command
+
+        kt = pick_test_command(
+            ["forge-android/gradlew", "forge-android/app/src/main/CommandGuard.kt"],
+            ["forge-android/app/src/main/CommandGuard.kt"],
+        )
+        self.assertEqual(kt["language"], "kotlin")
+        self.assertFalse(kt["no_check"])
+        self.assertIn("./gradlew testDebugUnitTest", kt["command"])
+        self.assertIn(SKIPPED_MARKER, kt["command"])
+
+        docs = pick_test_command(["README.md"], ["README.md"])
+        self.assertTrue(docs["no_check"])
+        self.assertTrue(is_skipped_output(f"{SKIPPED_MARKER} Kotlin/Android SDK not installed in sandbox"))
+        self.assertFalse(is_skipped_output("All tests passed"))
+
+        class SkipSandbox:
+            configured = True
+
+            def __init__(self):
+                self.files = {"CommandGuard.kt": "object CommandGuard {}\n"}
+
+            def clone_repo(self, *args):
+                return {"base_branch": "main", "files": ["CommandGuard.kt"]}
+
+            def read_file(self, ws, path):
+                return {"content": self.files[path]}
+
+            def write_file(self, ws, path, content):
+                self.files[path] = content
+
+            def git_diff(self, ws):
+                return {"diff": "diff --git a/CommandGuard.kt b/CommandGuard.kt\n--- a/CommandGuard.kt\n+++ b/CommandGuard.kt\n@@ -1 +1 @@\n-object CommandGuard {}\n+object CommandGuard { val ok = true }\n"}
+
+            def exec_command(self, ws, cmd, timeout_s=20):
+                return {"exit_code": 0, "lines": [{"kind": "OUT", "text": f"{SKIPPED_MARKER} Kotlin/Android toolchain not installed in sandbox"}]}
+
+        req = RunRequest(run_id="run-kt", workspace_id="w1", prompt="Update CommandGuard", repo_full_name="therealbonz/forge", runner="local")
+        with patch("app.pipeline._select_candidate_files", return_value=(["CommandGuard.kt"], "qwen2.5-coder:7b-16k")), \
+             patch("app.pipeline._generate_edits", return_value=({"summary": "Updated guard", "commit_message": "Update guard", "edits": [{"path": "CommandGuard.kt", "replacements": [{"search": "{}", "replace": "{ val ok = true }"}]}]}, "qwen2.5-coder:7b-16k")):
+            events = asyncio.run(execute_run_pipeline(req, step_delay_seconds=0, sandbox_client=SkipSandbox(), max_retries=1))
+
+        done = events[-1]
+        self.assertIn("Skipped (kotlin", done.test_summary)
+        tester = next(s for s in done.pipeline if s.id == "tester")
+        self.assertEqual(tester.status, "waiting")
+
+    def test_rejected_truncation_triggers_retry_recovery(self):
+        from unittest.mock import patch
+
+        large_file = "\n".join(f"line_{i} = {i}" for i in range(30)) + "\n"
+
+        class RetrySandbox:
+            configured = True
+
+            def __init__(self):
+                self.files = {"big.py": large_file}
+
+            def clone_repo(self, *args):
+                return {"base_branch": "main", "files": ["big.py"]}
+
+            def read_file(self, ws, path):
+                return {"content": self.files[path]}
+
+            def write_file(self, ws, path, content):
+                self.files[path] = content
+
+            def git_diff(self, ws):
+                if self.files["big.py"] == large_file:
+                    return {"diff": ""}
+                return {"diff": "diff --git a/big.py b/big.py\n--- a/big.py\n+++ b/big.py\n@@ -1 +1 @@\n-line_0 = 0\n+line_0 = 42\n"}
+
+            def exec_command(self, ws, cmd, timeout_s=20):
+                return {"exit_code": 0, "lines": [{"kind": "SUCCESS", "text": "OK"}]}
+
+        seen_failure_ctx = []
+
+        def fake_gen(*args, **kwargs):
+            seen_failure_ctx.append(args[6] if len(args) > 6 else kwargs.get("failure_context"))
+            if len(seen_failure_ctx) == 1:
+                return ({"summary": "Bad stub", "commit_message": "Bad stub", "edits": [{"path": "big.py", "content": "line_0 = 42\n"}]}, "qwen")
+            return ({"summary": "Targeted edit", "commit_message": "Update line_0", "edits": [{"path": "big.py", "replacements": [{"search": "line_0 = 0", "replace": "line_0 = 42"}]}]}, "qwen")
+
+        req = RunRequest(run_id="run-trunc", workspace_id="w1", prompt="Update line_0 in big.py", repo_full_name="therealbonz/forge", runner="local")
+        with patch("app.pipeline._select_candidate_files", return_value=(["big.py"], "qwen")), \
+             patch("app.pipeline._generate_edits", side_effect=fake_gen):
+            events = asyncio.run(execute_run_pipeline(req, step_delay_seconds=0, sandbox_client=RetrySandbox(), max_retries=1))
+
+        done = events[-1]
+        self.assertEqual(len(seen_failure_ctx), 2)
+        self.assertIn("truncation", seen_failure_ctx[1])
+        self.assertTrue(done.auto_fixed)
+        self.assertEqual(done.attempts_used, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
